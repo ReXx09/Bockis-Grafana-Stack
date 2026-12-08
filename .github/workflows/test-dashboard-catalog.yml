@@ -54,6 +54,18 @@ jobs:
               assert c._get(cfg,"bocki-all-in-one")["meta"]["folderUid"]==c.ARCHIVE_UID
               assert c._get(cfg,"my-own")["dashboard"]["title"]=="Custom"
               assert c._get(cfg,"bocki-opnsense-v2")["meta"]["provisioned"]
+              for uid,title in [("bocki-all-in-one-v2","Legacy V2"),("bocki-unraid","Unraid legacy")]:
+                  c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":{"uid":uid,"title":title,"tags":["bocki"],"schemaVersion":39,"panels":[]},"overwrite":False})
+              rows={x["uid"]:x for x in c.catalog(cfg)["dashboards"]}
+              items=[{"uid":u,"version":rows[u]["version"]} for u in ("bocki-all-in-one-v2","bocki-unraid")]
+              result=c.archive_batch(cfg,Path(tmp),items,print)
+              assert result["archive_outcome"]=="complete",result
+              assert len(result["archived"])==2,result
+              for item in result["archived"]:
+                  assert (Path(tmp)/"dashboard-archive"/item["backup"]).is_file()
+                  assert c._get(cfg,item["uid"])["meta"]["folderUid"]==c.ARCHIVE_UID
+              assert c._get(cfg,"my-own")["dashboard"]["title"]=="Custom"
+              assert c._get(cfg,"bocki-opnsense-v2")["meta"]["provisioned"]
               from aio.dashboards import v4, host, security
               from aio import adaptive
               fields=set().union(*map(set,v4.FIELDS.values()))

@@ -24,10 +24,10 @@ $('telegraf-save').addEventListener('click',()=>{if(confirm('Telegraf-Konfigurat
 let adaptiveLoaded=false;
 async function loadAdaptive(save=false){const data=await api('/api/dashboard/v4',save?{enabled:$('adaptive-enabled').checked,layout:$('adaptive-layout').value,modes:Object.fromEntries([...$('adaptive-modules').querySelectorAll('select')].map(e=>[e.dataset.module,e.value]))}:undefined);$('adaptive-enabled').checked=data.enabled;$('adaptive-layout').value=data.layout||'expanded';$('adaptive-modules').replaceChildren();for(const module of data.modules){const tr=document.createElement('tr');cell(tr,module.label);cell(tr,module.status);cell(tr,module.visible?'Sichtbar':'Ausgeblendet');const td=cell(tr,'');const select=document.createElement('select');select.dataset.module=module.key;select.setAttribute('aria-label',module.label+' Modus');for(const [value,label] of [['auto','Automatisch'],['on','An'],['off','Aus']]){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt)}select.value=module.mode;td.append(select);$('adaptive-modules').append(tr)}adaptiveLoaded=true;$('adaptive-save').disabled=false;$('adaptive-status').textContent=[data.enabled?'Automatik aktiv':'Automatik pausiert',data.published?'Dashboard veröffentlicht':'Noch nicht veröffentlicht',data.publish_error,...Object.keys(data.errors).map(k=>k+': Datenquelle nicht prüfbar')].filter(Boolean).join(' · ');note('Modulstatus geladen.');if(save)await refreshOverview()}
 $('adaptive-save').disabled=true;$('adaptive-load').addEventListener('click',()=>run('Module laden …',loadAdaptive));$('adaptive-save').addEventListener('click',()=>{if(adaptiveLoaded)run('Module synchronisieren …',()=>loadAdaptive(true))});
-const jobLabels={'firewall-report':'Firewall-Bericht','energy-report':'Energiebericht','alert-inventory':'Alerting prüfen','doctor':'Stack Doctor','host-dashboard':'Host-Dashboard veröffentlichen','inventory-scan':'Geräte erkennen','scheduled-backup':'Automatische Sicherung','backup':'Sicherung','verify':'Prüfung','restore-modules':'Module wiederherstellen','stage-image':'Image vorbereiten'};
+const jobLabels={'dashboard-archive-batch':'Dashboard-Mehrfacharchivierung','firewall-report':'Firewall-Bericht','energy-report':'Energiebericht','alert-inventory':'Alerting prüfen','doctor':'Stack Doctor','host-dashboard':'Host-Dashboard veröffentlichen','inventory-scan':'Geräte erkennen','scheduled-backup':'Automatische Sicherung','backup':'Sicherung','verify':'Prüfung','restore-modules':'Module wiederherstellen','stage-image':'Image vorbereiten'};
 const jobStates={queued:'Wartet',running:'Läuft',succeeded:'Erfolgreich',failed:'Fehler',interrupted:'Unterbrochen'};
 let loadingJobs=false;
-async function loadJobs(){if(loadingJobs)return;loadingJobs=true;try{const {jobs}=await api('/api/jobs');$('jobs-rows').replaceChildren();for(const j of jobs){const tr=document.createElement('tr');cell(tr,new Date(j.created).toLocaleString('de-DE')+' · '+j.id);cell(tr,jobLabels[j.kind]||j.kind);cell(tr,jobStates[j.status]||j.status,`state ${j.status==='succeeded'?'ready':j.status==='failed'?'inactive':'warning'}`);let detail=j.stage;if(j.result){if(j.result.dashboard_uid)detail+=' · '+j.result.dashboard_uid;if(j.result.hosts!==undefined)detail+=' · '+j.result.hosts+' Hosts';if(j.result.backup_id)detail+=' · Backup '+j.result.backup_id;if(j.result.pruned!==undefined)detail+=' · '+j.result.pruned+' alte Sicherungen entfernt';if(j.result.rollback_backup_id)detail+=' · Vorsicherung '+j.result.rollback_backup_id;if(j.result.service)detail+=' · '+j.result.service+' · '+(j.result.update_available?'neues Image verfügbar':'Image geladen');}cell(tr,detail);$('jobs-rows').append(tr)}if(!jobs.length){const tr=document.createElement('tr');cell(tr,'Noch keine Jobs').colSpan=4;$('jobs-rows').append(tr)}}finally{loadingJobs=false}}
+async function loadJobs(){if(loadingJobs)return;loadingJobs=true;try{const {jobs}=await api('/api/jobs');$('jobs-rows').replaceChildren();for(const j of jobs){const tr=document.createElement('tr');cell(tr,new Date(j.created).toLocaleString('de-DE')+' · '+j.id);cell(tr,jobLabels[j.kind]||j.kind);cell(tr,jobStates[j.status]||j.status,`state ${j.status==='succeeded'?'ready':j.status==='failed'?'inactive':'warning'}`);let detail=j.stage;if(j.result){if(j.result.archive_outcome){detail+=' · '+j.result.archived.length+'/'+j.result.requested+' bestätigt';if(j.result.unconfirmed_uid)detail+=' · nicht bestätigt: '+j.result.unconfirmed_uid;if(j.result.remaining.length)detail+=' · nicht versucht: '+j.result.remaining.join(', ');}if(j.result.dashboard_uid)detail+=' · '+j.result.dashboard_uid;if(j.result.hosts!==undefined)detail+=' · '+j.result.hosts+' Hosts';if(j.result.backup_id)detail+=' · Backup '+j.result.backup_id;if(j.result.pruned!==undefined)detail+=' · '+j.result.pruned+' alte Sicherungen entfernt';if(j.result.rollback_backup_id)detail+=' · Vorsicherung '+j.result.rollback_backup_id;if(j.result.service)detail+=' · '+j.result.service+' · '+(j.result.update_available?'neues Image verfügbar':'Image geladen');}cell(tr,detail);$('jobs-rows').append(tr)}if(!jobs.length){const tr=document.createElement('tr');cell(tr,'Noch keine Jobs').colSpan=4;$('jobs-rows').append(tr)}}finally{loadingJobs=false}}
 async function startJob(payload){const j=await api('/api/jobs',payload);note('Job angenommen: '+j.id+' · Status im Job-Verlauf');view('jobs-view');await loadJobs()}
 async function loadBackups(){const {backups}=await api('/api/backups');$('backup-rows').replaceChildren();for(const b of backups){const tr=document.createElement('tr');cell(tr,(b.created?new Date(b.created).toLocaleString('de-DE')+' · ':'')+b.id);cell(tr,b.invalid?'Manifest unlesbar':`${b.files} Dateien · ${b.grafana_sqlite?'inkl. SQLite':'nur Konfiguration'} · ${{manual:'Manuell',scheduled:'Automatisch',restore:'Vorsicherung'}[b.origin]||'Manuell'}`);const td=cell(tr,'','actions');if(!b.invalid){td.append(button('Prüfen',()=>run('Prüfung anfordern …',()=>startJob({kind:'verify',backup_id:b.id}))));if(b.adaptive)td.append(button('Module zurücksetzen',()=>{if(confirm('Moduleinstellungen aus dieser Sicherung wiederherstellen? Aktuelle Einstellungen werden zuerst gesichert.'))run('Restore anfordern …',()=>startJob({kind:'restore-modules',backup_id:b.id,confirm:true}))}))}$('backup-rows').append(tr)}if(!backups.length){const tr=document.createElement('tr');cell(tr,'Noch keine Sicherungen').colSpan=3;$('backup-rows').append(tr)}}
 $('backup').addEventListener('click',()=>run('Sicherung anfordern …',()=>startJob({kind:'backup'})));
@@ -101,12 +101,23 @@ async function loadHardening(){
 async function loadAudit(){try{const r=await api('/api/audit');$('audit-status').textContent=r.available?'Protokoll verfügbar':'Protokoll beschädigt oder nicht beschreibbar – keine weiteren Einträge';$('audit-rows').replaceChildren();for(const item of r.events){const tr=document.createElement('tr');cell(tr,new Date(item.time*1000).toLocaleString('de-DE'));cell(tr,item.action);cell(tr,item.status);$('audit-rows').append(tr)}}catch(e){$('audit-status').textContent='Protokoll nicht verfügbar: '+e.message}}
 $('hardening-refresh').addEventListener('click',loadHardening);$('audit-refresh').addEventListener('click',loadAudit);
 
+const archiveSelection=new Map();
+const archiveChoices=new Map();
+function syncArchiveSelection(){
+  $('catalog-batch').disabled=archiveSelection.size===0;
+  $('catalog-batch').textContent='Auswahl archivieren ('+archiveSelection.size+')';
+  $('catalog-select-overviews').disabled=![...archiveChoices.keys()].some(uid=>['bocki-all-in-one','bocki-all-in-one-v2'].includes(uid)&&!archiveChoices.get(uid).row.hidden);
+}
+function clearArchiveSelection(){archiveSelection.clear();for(const x of archiveChoices.values())x.input.checked=false;syncArchiveSelection()}
 async function loadCatalog(){
+  archiveSelection.clear();archiveChoices.clear();syncArchiveSelection();
   const rows=$('catalog-rows');rows.replaceChildren();$('catalog-status').textContent='Prüfung läuft …';
   try {
     const data=await api('/api/dashboard-catalog');
     for(const d of data.dashboards){
-      const tr=document.createElement('tr');tr.dataset.category=d.category;const td=cell(tr,d.title);const uid=document.createElement('small');uid.className='device-hint';uid.textContent=d.uid;td.append(uid);
+      const tr=document.createElement('tr');tr.dataset.category=d.category;const choice=cell(tr,'');
+      if(d.can_archive){const input=document.createElement('input');input.type='checkbox';input.setAttribute('aria-label','Archivieren auswählen: '+d.title+' '+d.uid);choice.append(input);archiveChoices.set(d.uid,{input,row:tr,version:d.version});input.addEventListener('change',()=>{if(input.checked)archiveSelection.set(d.uid,d.version);else archiveSelection.delete(d.uid);syncArchiveSelection()})}
+      const td=cell(tr,d.title);const uid=document.createElement('small');uid.className='device-hint';uid.textContent=d.uid;td.append(uid);
       cell(tr,d.folder||'Hauptordner');cell(tr,d.category);
       const action=cell(tr,'','actions');
       if(d.can_archive)action.append(button('Archivieren',()=>{if(confirm('Dashboard '+d.title+' in den Archivordner verschieben? UID und Panels bleiben erhalten. JSON-Vorsicherung wird erstellt.'))run('Archivierung …',async()=>{try{const result=await api('/api/dashboard-catalog/archive',{uid:d.uid,version:d.version,confirm:true});note('Archiviert · Sicherung '+result.backup)}finally{await loadCatalog()}})}));
@@ -124,6 +135,8 @@ function filterCatalog(){
     const group=c==='Eigene / weitere'?'custom':c.startsWith('Altbestand')||c==='Archiviert'?'legacy':'active';
     row.hidden=filter!=='all'&&filter!==group;
   }
+  for(const [uid,x] of archiveChoices){if(x.row.hidden){x.input.checked=false;archiveSelection.delete(uid)}}
+  syncArchiveSelection();
 }
 $('catalog-filter').addEventListener('change',filterCatalog);
 let currentHome=null;
@@ -150,3 +163,20 @@ $('migration-preview').addEventListener('click',()=>run('Provisionierung prüfen
     for(const mount of data.mounts){const tr=document.createElement('tr');cell(tr,mount.role);cell(tr,mount.source);cell(tr,mount.destination);cell(tr,mount.read_only?'Nur lesen':'Schreiben möglich / prüfen');$('migration-mounts').append(tr)}
   }catch(e){$('migration-status').textContent='Prüfung nicht möglich: '+e.message;throw e}
 }));
+
+$('catalog-clear').addEventListener('click',clearArchiveSelection);
+$('catalog-select-overviews').addEventListener('click',()=>{
+  clearArchiveSelection();
+  for(const [uid,x] of archiveChoices){
+    if(['bocki-all-in-one','bocki-all-in-one-v2'].includes(uid)&&!x.row.hidden){
+      x.input.checked=true;archiveSelection.set(uid,x.version);
+    }
+  }
+  syncArchiveSelection();
+});
+$('catalog-batch').addEventListener('click',()=>{
+  const items=[...archiveSelection].map(([uid,version])=>({uid,version}));
+  if(!items.length||!confirm('Vollständiges Backup vorhanden und Ersatz-Dashboards geprüft? '+items.length+' Dashboards archivieren: '+items.map(x=>x.uid).join(', ')+'? Bei einem Fehler wird gestoppt; bereits bestätigte Verschiebungen bleiben erhalten.'))return;
+  clearArchiveSelection();
+  run('Archivierung anfordern …',()=>startJob({kind:'dashboard-archive-batch',items,confirm:true}));
+});

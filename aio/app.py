@@ -19,7 +19,8 @@ from .doctor import diagnose, latest as latest_doctor
 from .webui import asset
 from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
-from .dashboard_catalog import catalog as dashboard_catalog, archive as archive_dashboard
+from .dashboard_catalog import (catalog as dashboard_catalog, archive as archive_dashboard,
+                                archive_batch, validate_batch)
 from . import dashboard_home, dashboard_migration
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
@@ -731,7 +732,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/jobs":
                 kind = payload.get("kind")
                 backups = self.manager.backups
-                if kind == "energy-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in WINDOWS:
+                if kind == "dashboard-archive-batch" and set(payload) == {"kind", "items", "confirm"} and payload["confirm"] is True:
+                    validate_batch(payload["items"])
+                    work = lambda stage: archive_batch(dict(self.manager.config), self.manager.data_dir, payload["items"], stage)
+                elif kind == "energy-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in WINDOWS:
                     work = lambda stage: energy_report(dict(self.manager.config), self.manager.energy, payload["hours"], stage)
                 elif kind == "firewall-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in FIREWALL_WINDOWS:
                     work = lambda stage: firewall_report(dict(self.manager.config), payload["hours"], stage)
