@@ -19,6 +19,7 @@ from .doctor import diagnose, latest as latest_doctor
 from .webui import asset
 from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
+from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
 from .discovery import Inventory, agent_template
@@ -355,7 +356,9 @@ class Manager:
                 raise DockerApiError("Image nach Download nicht nachweisbar")
             update_available = bool(old_image_id) and bool(new_image_id) and old_image_id != new_image_id
             return {"service": service, "action": action, "status": "image-pulled", "update_available": update_available}
+        LOG.info("Service %s action=%s requested", service, action)
         self.docker.action(container_name, action)
+        LOG.info("Service %s action=%s accepted by Docker", service, action)
         return {"service": service, "action": action, "status": "requested"}
 
     def update_manager(self) -> dict[str, Any]:
@@ -494,6 +497,7 @@ class Handler(BaseHTTPRequestHandler):
     def _send(self, status: int, payload: dict[str, Any]) -> None:
         if getattr(self, "audit_post", False):
             self.manager.audit.record(self.path, status)
+            post_result(self.path, status)
             self.audit_post = False
         body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
         try:
@@ -898,19 +902,20 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8800")))
     parser.add_argument("--data-dir", type=Path, default=Path(os.getenv("AIO_DATA_DIR", "/data")))
     args = parser.parse_args()
-    manager = Manager(args.data_dir)
+    configure_logging()
+    LOG.info("Starting Bocki Grafana AIO version=%s", os.getenv("AIO_VERSION", "unknown"))
+    LOG.info("Commit=%s", os.getenv("AIO_COMMIT", "unknown"))
+    try:
+        manager = Manager(args.data_dir)
+    except Exception:
+        LOG.error("Manager initialization failed; sensitive details omitted")
+        raise SystemExit(1) from None
     Handler.manager = manager
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
-    print(f"Bocki Grafana AIO version={os.getenv('AIO_VERSION', 'unknown')}")
-    print(f"Bocki Grafana AIO commit={os.getenv('AIO_COMMIT', 'unknown')}")
-    print(f"Bocki Grafana AIO listening on {args.bind}:{args.port}")
-    print(f"Manager-Login: Benutzer={manager.admin_user}; Passwort über AIO_ADMIN_PASSWORD oder /data/admin_password.txt")
-    print("Running processes:")
-    for process in running_processes():
-        print(f"  {process}")
-    print("Managed services:")
-    for service, details in manager._containers_by_service().items():
-        print(f"  {service}: {details['status']}")
+    LOG.info("WebUI listening on port=%d", args.port)
+    LOG.info("Authentication enabled; configured=%s", bool(manager.config.get("configured")))
+    LOG.info("Monitoring network initialization=%s", "warning" if manager.docker_error else "completed")
+    LOG.info("Starting adaptive dashboard, backup schedule and discovery workers")
     stop = threading.Event()
     worker = threading.Thread(target=manager.adaptive.run, args=(lambda: dict(manager.config), stop, manager.operation_lock), daemon=True)
     worker.start()
@@ -918,11 +923,14 @@ def main() -> None:
     scheduler.start()
     discovery = threading.Thread(target=manager.inventory.run, args=(lambda: dict(manager.config), stop, manager.operation_lock, manager.host_dashboards.sync), daemon=True)
     discovery.start()
+    monitor = threading.Thread(target=StatusMonitor().run, args=(manager, stop, overview), daemon=True)
+    monitor.start()
     try:
         server.serve_forever()
     finally:
         stop.set()
         server.server_close()
+        LOG.info("Manager stopped")
 
 
 if __name__ == "__main__":
