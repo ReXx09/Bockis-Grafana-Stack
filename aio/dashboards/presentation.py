@@ -22,7 +22,8 @@ def style_panel(panel):
         if defaults.get("displayName"):
             options["textMode"] = "value_and_name"
         # Neutral value if the metric has no defined severity or semantic color.
-        defaults.setdefault("color", {"mode": "fixed", "fixedColor": "text"})
+        if "color" not in defaults and "thresholds" not in defaults:
+            options["colorMode"] = "none"
     elif t == "timeseries":
         g["h"] = 7
         defaults.setdefault("color", {"mode": "palette-classic"})
