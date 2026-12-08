@@ -26,7 +26,7 @@ jobs:
           python-version: '3.12'
 
       - name: Run manager tests
-        run: python -m unittest aio.test_app -q
+        run: python -m unittest discover -s aio -t . -q
 
       - name: Validate Unraid templates
         run: >-
@@ -46,7 +46,7 @@ jobs:
           images: ${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=0.3.51,enable={{is_default_branch}}
+            type=raw,value=0.5.6-preview,enable={{is_default_branch}}
             type=semver,pattern={{version}}
 
       - name: Build and push

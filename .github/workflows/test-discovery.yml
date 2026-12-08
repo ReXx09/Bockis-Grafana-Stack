@@ -1,0 +1,98 @@
+name: Test Smart Discovery with InfluxDB
+on:
+  pull_request:
+    paths:
+      - 'aio/**'
+      - '.github/workflows/test-discovery.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test real Flux query on disposable InfluxDB
+        shell: bash
+        run: |
+          set -euo pipefail
+          export DISCOVERY_TEST_TOKEN="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          id=$(docker run -d --rm -p 127.0.0.1:18086:8086 \
+            -e DOCKER_INFLUXDB_INIT_MODE=setup -e DOCKER_INFLUXDB_INIT_USERNAME=ci-user \
+            -e DOCKER_INFLUXDB_INIT_PASSWORD=ci-test-password-only \
+            -e DOCKER_INFLUXDB_INIT_ORG=ci -e DOCKER_INFLUXDB_INIT_BUCKET=metrics \
+            -e DOCKER_INFLUXDB_INIT_ADMIN_TOKEN="$DISCOVERY_TEST_TOKEN" influxdb:2.7)
+          trap 'docker rm -f "$id" >/dev/null 2>&1 || true' EXIT
+          python - <<'PY'
+          import os, time, tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          from aio.adaptive import request
+          from aio.discovery import Inventory, probe
+          token = os.environ['DISCOVERY_TEST_TOKEN']
+          cfg = dict(configured=True, organization='ci', bucket='metrics', influx_admin_token=token)
+          headers = {'Authorization': 'Token '+token, 'Content-Type': 'text/plain'}
+          # /health can respond during setup; wait for an authenticated write instead.
+          for _ in range(90):
+              now = int(time.time()) - 1
+              data = ('cpu,host=unraid-ci,cpu=cpu-total usage_idle=90.0 '+str(now)+'\n'
+                      'apcupsd,host=unraid-ci load_percent=10.0 '+str(now)+'\n'
+                      'nvidia_smi,host=unraid-ci,uuid=gpu-ci,name=test,pstate=P2 utilization_gpu=17i,memory_used=100i '+str(now)+'\n'
+                      'bocki_zpool,host=unraid-ci,pool=test used_percent=30.0,health_code=1i '+str(now)+'\n'
+                      'cpu,host=raspi-ci,cpu=cpu-total usage_idle=95.0 '+str(now)).encode()
+              try:
+                  status, _ = request('127.0.0.1',18086,'/api/v2/write?org=ci&bucket=metrics&precision=s',method='POST',headers=headers,body=data)
+                  if status == 204: break
+              except OSError:
+                  pass
+              time.sleep(2)
+          else: raise RuntimeError('Test InfluxDB not ready')
+          def local_request(host, port, path, **kwargs):
+              return request('127.0.0.1',18086,path,**kwargs)
+          with patch('aio.discovery.request',side_effect=local_request):
+              fields = probe(cfg,int(time.time()))
+              assert set(fields) == {'unraid-ci','raspi-ci'}, fields
+              assert 'apcupsd/load_percent' in fields['unraid-ci']
+              assert 'apcupsd/load_percent' not in fields['raspi-ci']
+              with tempfile.TemporaryDirectory() as tmp:
+                  registry = Inventory(Path(tmp)/'inventory.json')
+                  registry.configure({'enabled':True})
+                  state = registry.scan(cfg)
+                  assert state['status']=='ok', state
+                  assert len(state['hosts'])==2, state
+                  from aio.dashboards.host import dashboard
+                  for h in state['hosts']:
+                      d=dashboard(['ci','metrics'],h)
+                      names={p['title'] for p in d['panels']}
+                      assert ('NVIDIA GPU' in names)==(h['host']=='unraid-ci'), names
+                      assert ('ZFS · ARC & Pools' in names)==(h['host']=='unraid-ci'), names
+                      # Execute all generated Flux queries with the Grafana time variables substituted.
+                      for panel in d['panels']:
+                          for target in panel.get('targets',[]):
+                              from datetime import datetime, timezone
+                              start=datetime.fromtimestamp(now-300, timezone.utc).isoformat().replace('+00:00','Z')
+                              stop=datetime.fromtimestamp(now+2, timezone.utc).isoformat().replace('+00:00','Z')
+                              query=target['query'].replace('v.timeRangeStart',start).replace('v.timeRangeStop',stop).replace('v.windowPeriod','30s')
+                              status,raw=request('127.0.0.1',18086,'/api/v2/query?org=ci',method='POST',headers={'Authorization':'Token '+token,'Content-Type':'application/vnd.flux','Accept':'application/csv'},body=query.encode())
+                              assert status==200 and b'error,reference' not in raw, (status,raw[:1000])
+                              assert ('raspi-ci' if h['host']=='unraid-ci' else 'unraid-ci').encode() not in raw, raw[:1000]
+          # Real cumulative counters: separate hosts, a reset, and no energy extrapolation.
+          from aio.monitoring_plus import EnergySettings, energy_report
+          now = int(time.time()) - 10
+          data = '\n'.join(f'bocki_energy,host={host},meter=main energy_kwh_total={value}.0 {now-offset}'
+                           for host,offset,value in [('energy-ci',300,100),('energy-ci',240,102),('energy-ci',180,1),('energy-ci',120,2),('energy-other',180,20),('energy-other',120,21)]).encode()
+          status,_ = request('127.0.0.1',18086,'/api/v2/write?org=ci&bucket=metrics&precision=s',method='POST',headers=headers,body=data)
+          assert status==204, status
+          with tempfile.TemporaryDirectory() as tmp:
+              settings = EnergySettings(Path(tmp)/'energy.json')
+              settings.configure({'tariff':'0.30'})
+              with patch('aio.monitoring_plus.request',side_effect=local_request):
+                  report = energy_report(cfg,settings,1)
+              meters={m['host']:m for m in report['meters']}
+              assert meters['energy-ci']['kwh']==3 and meters['energy-ci']['resets']==1, meters
+              assert meters['energy-ci']['cost_eur']==0.9 and meters['energy-other']['kwh']==1, meters
+          PY

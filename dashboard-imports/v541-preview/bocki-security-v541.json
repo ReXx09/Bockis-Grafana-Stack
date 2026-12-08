@@ -1,0 +1,541 @@
+{
+  "uid": "bocki-security-v541",
+  "title": "Bocki · Network & Security",
+  "tags": [
+    "bocki",
+    "security",
+    "v541"
+  ],
+  "description": "PF-CSV aus Loki, IPv4/IPv6. Ereignisse, keine Verbindungszählung. GeoIP nur mit optionalem Alloy-Setup.",
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "action",
+        "type": "custom",
+        "label": "Logfilter",
+        "query": "pass,block,reject,match,nat,rdr",
+        "multi": true,
+        "includeAll": true,
+        "allValue": "pass|block|reject|match|nat|rdr",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "type": "row",
+      "title": "01 · Firewall-Übersicht",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "id": 1
+    },
+    {
+      "type": "stat",
+      "title": "Firewall · erlaubt",
+      "description": "Protokollierte PF-Ereignisse; keine Anzahl eindeutiger Verbindungen. Keine Daten sind nicht gleich null.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "sum (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" | fw_action=\"pass\" [$__range]))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 5,
+        "x": 0,
+        "y": 1
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 2
+    },
+    {
+      "type": "stat",
+      "title": "Firewall · blockiert",
+      "description": "Protokollierte PF-Ereignisse; keine Anzahl eindeutiger Verbindungen. Keine Daten sind nicht gleich null.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "sum (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" | fw_action=\"block\" [$__range]))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true
+      },
+      "gridPos": {
+        "w": 6,
+        "h": 5,
+        "x": 6,
+        "y": 1
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 3
+    },
+    {
+      "type": "timeseries",
+      "title": "Firewall · Ereignisse/s",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "sum by (fw_action) (rate({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" [$__interval]))",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "noValue": "Keine Daten",
+          "min": 0,
+          "displayName": "${__field.labels.fw_action}",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 12,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisPlacement": "auto",
+            "scaleDistribution": {
+              "type": "linear"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 5,
+        "x": 12,
+        "y": 1
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 4
+    },
+    {
+      "type": "row",
+      "title": "02 · Analyse",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 1
+      },
+      "id": 5
+    },
+    {
+      "type": "bargauge",
+      "title": "Blockierungen · Top-Interfaces",
+      "description": "Nur protokollierte Ereignisse; Top 10. Bei sehr vielen Serien kürzeres Zeitfenster wählen.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "topk(10, sum by (fw_interface) (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" | fw_action=\"block\" [$__range])))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "displayName": "${__field.labels.fw_interface}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 7,
+        "x": 0,
+        "y": 7
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 6
+    },
+    {
+      "type": "bargauge",
+      "title": "Blockierungen · Richtung",
+      "description": "Nur protokollierte Ereignisse; Top 10. Bei sehr vielen Serien kürzeres Zeitfenster wählen.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "topk(10, sum by (fw_direction) (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" | fw_action=\"block\" [$__range])))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "displayName": "${__field.labels.fw_direction}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 7,
+        "x": 12,
+        "y": 7
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 7
+    },
+    {
+      "type": "bargauge",
+      "title": "IP-Versionen",
+      "description": "Nur protokollierte Ereignisse; Top 10. Bei sehr vielen Serien kürzeres Zeitfenster wählen.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "topk(10, sum by (fw_family) (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" [$__range])))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "displayName": "${__field.labels.fw_family}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 7,
+        "x": 0,
+        "y": 14
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 8
+    },
+    {
+      "type": "bargauge",
+      "title": "Blockierungen · Quell-IP",
+      "description": "Nur protokollierte Ereignisse; Top 10. Bei sehr vielen Serien kürzeres Zeitfenster wählen.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "topk(10, sum by (fw_source_ip) (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?:4,(?:[^,]*,){9}|6,(?:[^,]*,){6})(?P<fw_source_ip>[^,]+),(?P<fw_destination_ip>[^,]+)(?:,|$)` | fw_action!=\"\" | __error__=\"\" | fw_action=\"block\" | fw_source_ip!=\"\" [$__range])))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "displayName": "${__field.labels.fw_source_ip}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 7,
+        "x": 12,
+        "y": 14
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 9
+    },
+    {
+      "type": "bargauge",
+      "title": "Blockierungen · Zielport (TCP/UDP)",
+      "description": "Nur protokollierte Ereignisse; Top 10. Bei sehr vielen Serien kürzeres Zeitfenster wählen.",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "topk(10, sum by (fw_destination_port) (count_over_time({source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?:4,(?:[^,]*,){7}(?i:tcp|udp),[^,]*,|6,(?:[^,]*,){3}(?i:tcp|udp),[^,]*,[^,]*,)[^,]+,[^,]+,(?P<fw_source_port>[0-9]+),(?P<fw_destination_port>[0-9]+)(?:,|$)` | fw_action!=\"\" | __error__=\"\" | fw_action=\"block\" | fw_destination_port!=\"\" [$__range])))",
+          "queryType": "instant",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten",
+          "displayName": "${__field.labels.fw_destination_port}"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "textMode": "auto",
+        "displayMode": "gradient",
+        "showUnfilled": true
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 7,
+        "x": 0,
+        "y": 21
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 10
+    },
+    {
+      "type": "logs",
+      "title": "Firewall · Ereignisprotokoll",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "Loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "Loki"
+          },
+          "expr": "{source=\"opnsense\",service=\"filterlog\"} | regexp `^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<fw_interface>[^,]+),[^,]*,(?P<fw_action>pass|block|reject|match|nat|rdr),(?P<fw_direction>in|out),(?P<fw_family>[46]),` | fw_action!=\"\" | __error__=\"\" | fw_action=~\"${action:regex}\"",
+          "queryType": "range",
+          "editorMode": "code"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "Keine Daten"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none"
+      },
+      "gridPos": {
+        "w": 24,
+        "h": 10,
+        "x": 0,
+        "y": 28
+      },
+      "maxDataPoints": 600,
+      "interval": "30s",
+      "id": 11
+    }
+  ]
+}

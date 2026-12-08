@@ -134,7 +134,17 @@ class DockerClient:
         query = f"?fromImage={quote(repository, safe='')}"
         if tag:
             query += f"&tag={quote(tag, safe='')}"
-        self.request("POST", f"/images/create{query}")
+        _, body = self._transact("POST", f"/images/create{query}")
+        # Docker reports registry errors in JSON progress messages even with HTTP 200.
+        for line in body.splitlines():
+            if not line.strip():
+                continue
+            try:
+                message = json.loads(line)
+            except (ValueError, UnicodeError) as exc:
+                raise DockerApiError("Ungültiger Image-Download-Status") from exc
+            if not isinstance(message, dict) or message.get("error") or message.get("errorDetail"):
+                raise DockerApiError("Image-Download fehlgeschlagen")
 
     def image_id(self, image: str) -> str:
         result = self.request("GET", f"/images/{quote(image, safe='')}/json")

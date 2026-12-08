@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import ipaddress
+import re
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -33,23 +34,33 @@ class FilterlogParseError(ValueError):
 
 
 def parse_filterlog(message: str) -> FirewallEvent:
-    payload = message.split("filterlog:", 1)[-1].strip() if "filterlog:" in message else message.strip()
-    fields = next(csv.reader(io.StringIO(payload)))
-    if len(fields) < 19:
-        raise FilterlogParseError(f"Zu wenige filterlog-Felder: {len(fields)}")
-
-    # OPNsense filterlog positions follow the PF CSV format.
-    action = fields[6].strip().lower()
-    if action not in {"pass", "block", "reject", "match", "nat", "rdr"}:
-        raise FilterlogParseError(f"Unbekannte Firewall-Aktion: {action or '<leer>'}")
-    family = {"4": "ipv4", "6": "ipv6"}.get(fields[8].strip(), fields[8].strip() or "unknown")
-    protocol = fields[16].strip().lower() or fields[15].strip().lower() or "unknown"
-    source_ip = fields[18].strip()
-    destination_ip = fields[19].strip() if len(fields) > 19 else ""
-    validate_ip(source_ip)
-    validate_ip(destination_ip)
-    source_port = parse_port(fields[20] if len(fields) > 20 else "")
-    destination_port = parse_port(fields[21] if len(fields) > 21 else "")
+    if not isinstance(message, str) or len(message) > 65536 or "\n" in message or "\r" in message:
+        raise FilterlogParseError("Ungültige Logzeile")
+    payload = message.split("filterlog:", 1)[-1].strip()
+    try:
+        fields = next(csv.reader(io.StringIO(payload), strict=True))
+        if len(fields) < 9 or not fields[0].lstrip('-').isdigit():
+            raise ValueError()
+        action = fields[6].strip().lower()
+        direction = fields[7].strip().lower()
+        if action not in {"pass", "block", "reject", "match", "nat", "rdr"} or direction not in {"in", "out"}:
+            raise ValueError()
+        family = {"4": "ipv4", "6": "ipv6"}[fields[8].strip()]
+        proto_idx, src_idx = (16, 18) if family == "ipv4" else (12, 15)
+        protocol = fields[proto_idx].strip().lower()
+        if not re.fullmatch(r"[a-z0-9_.-]{1,32}", protocol) or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", fields[4].strip()):
+            raise ValueError()
+        src = ipaddress.ip_address(fields[src_idx].strip())
+        dst = ipaddress.ip_address(fields[src_idx+1].strip())
+        if src.version != int(fields[8]) or dst.version != src.version or '%' in str(src) or '%' in str(dst):
+            raise ValueError()
+        source_ip, destination_ip = str(src), str(dst)
+        source_port = destination_port = None
+        if protocol in {"tcp", "udp"} and len(fields) > src_idx+3:
+            source_port = parse_port(fields[src_idx+2])
+            destination_port = parse_port(fields[src_idx+3])
+    except (ValueError, KeyError, IndexError, StopIteration, csv.Error):
+        raise FilterlogParseError("Ungültiges PF-CSV-Ereignis") from None
     return FirewallEvent(
         action=action,
         direction=fields[7].strip().lower() or "unknown",

@@ -10,6 +10,22 @@ import os
 import secrets
 import shutil
 import tomllib
+import threading
+from .adaptive import AdaptiveManager, atomic_json
+from .health import overview
+from .monitoring_plus import EnergySettings, energy_report, alert_inventory, latest as latest_monitoring, WINDOWS
+from .network_security import firewall_report, WINDOWS as FIREWALL_WINDOWS
+from .doctor import diagnose, latest as latest_doctor
+from .webui import asset
+from .security_center import Audit, private_file, report as security_report
+from .jobs import Jobs
+from .safe_backup import BackupStore
+from .backup_schedule import BackupSchedule
+from .discovery import Inventory, agent_template
+from .host_dashboards import HostDashboards
+from .dashboards.host import MODULE_LABELS as HOST_MODULE_LABELS
+from .install_profiles import preview as profile_preview
+from .update_worker import run_worker, reports
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -54,14 +70,25 @@ class DockerUnavailable(RuntimeError):
 
 class Manager:
     def __init__(self, data_dir: Path, docker: DockerClient | None = None) -> None:
+        self.operation_lock = threading.Lock()
         self.data_dir = data_dir
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.config_path = data_dir / "config.json"
+        private_file(self.config_path)
         self.config = read_json(self.config_path, DEFAULT_CONFIG)
+        self.audit = Audit(data_dir / "audit-v56.json")
+        self.adaptive = AdaptiveManager(data_dir / "adaptive-v4.json")
+        self.inventory = Inventory(data_dir / "inventory-v52.json")
+        self.host_dashboards = HostDashboards(data_dir / "host-dashboards-v521.json")
         self.docker = docker or DockerClient()
         self.docker_error: str | None = None
         self.admin_user = os.getenv("AIO_ADMIN_USER", "admin")
         self.admin_password = self._load_admin_password()
+        self.energy = EnergySettings(data_dir / "energy-v54.json")
+        self.jobs = Jobs(data_dir / "jobs-v51.json")
+        self.backups = BackupStore(self)
+        self.backup_schedule = BackupSchedule(self)
+        self.update_reports = data_dir / "update-preflight"
         self._connect_monitoring_network()
 
     def _load_admin_password(self) -> str:
@@ -69,10 +96,13 @@ class Manager:
         if env_password:
             return env_password
         secret_path = self.data_dir / "admin_password.txt"
+        private_file(secret_path)
         if secret_path.exists():
             return secret_path.read_text(encoding="utf-8").strip()
         password = secrets.token_urlsafe(18)
-        secret_path.write_text(password, encoding="utf-8")
+        fd = os.open(secret_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(password)
         return password
 
     def _connect_monitoring_network(self) -> None:
@@ -111,7 +141,7 @@ class Manager:
             config[key] = value
         config["configured"] = True
         config.setdefault("influx_admin_token", secrets.token_urlsafe(32))
-        self.config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        atomic_json(self.config_path, config)
         self.config = config
         result: dict[str, Any] = {"changed_fields": changed_fields}
         new_grafana_password = str(values.get("grafana_admin_password", "")).strip()
@@ -153,10 +183,10 @@ class Manager:
             created = StackOrchestrator(self.data_dir, host_data_dir, self.docker).install(self.config)
         except (DockerApiError, OSError, ValueError) as error:
             self.config["last_error"] = str(error)
-            self.config_path.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+            atomic_json(self.config_path, self.config)
             raise
         self.config.pop("last_error", None)
-        self.config_path.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+        atomic_json(self.config_path, self.config)
         return {"status": "installed", "created": created}
 
     def reinstall_stack(self) -> dict[str, Any]:
@@ -169,10 +199,10 @@ class Manager:
             recreated = StackOrchestrator(self.data_dir, host_data_dir, self.docker).reinstall(self.config)
         except (DockerApiError, OSError, ValueError) as error:
             self.config["last_error"] = str(error)
-            self.config_path.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+            atomic_json(self.config_path, self.config)
             raise
         self.config.pop("last_error", None)
-        self.config_path.write_text(json.dumps(self.config, indent=2) + "\n", encoding="utf-8")
+        atomic_json(self.config_path, self.config)
         return {"status": "reinstalled", "recreated": recreated, "backup": str(backup_dir), "removed_dashboards": removed_dashboards}
 
     def remove_legacy_grafana_dashboards(self) -> list[str]:
@@ -220,7 +250,7 @@ class Manager:
         if grafana_db.exists():
             shutil.copy2(grafana_db, backup_dir / "grafana.db")
         if include_config:
-            for path in (self.config_path, self.data_dir / "admin_password.txt"):
+            for path in (self.config_path, self.data_dir / "admin_password.txt", self.data_dir / "adaptive-v4.json"):
                 if path.exists():
                     shutil.copy2(path, backup_dir / path.name)
             generated_dir = self.data_dir / "generated"
@@ -321,6 +351,8 @@ class Manager:
                 pass
             self.docker.pull(image)
             new_image_id = self.docker.image_id(image)
+            if not new_image_id:
+                raise DockerApiError("Image nach Download nicht nachweisbar")
             update_available = bool(old_image_id) and bool(new_image_id) and old_image_id != new_image_id
             return {"service": service, "action": action, "status": "image-pulled", "update_available": update_available}
         self.docker.action(container_name, action)
@@ -432,13 +464,21 @@ class Manager:
         host_data_dir.mkdir(parents=True, exist_ok=True)
         custom_path = host_data_dir / "telegraf.custom.conf"
         backup_dir = self.data_dir / "backups" / "telegraf"
-        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if backup_dir.is_symlink():
+            raise ValueError("Backup-Verzeichnis darf kein Symlink sein")
+        backup_dir.chmod(0o700)
+        private_file(custom_path)
         if custom_path.exists():
             backup_path = backup_dir / f"telegraf-{secrets.token_hex(6)}.conf"
+            private_file(custom_path)
             shutil.copy2(custom_path, backup_path)
+            backup_path.chmod(0o600)
         temporary_path = custom_path.with_name(f".{custom_path.name}.{secrets.token_hex(6)}.tmp")
         try:
-            temporary_path.write_text(content, encoding="utf-8")
+            fd = os.open(temporary_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as file:
+                file.write(content)
             os.replace(temporary_path, custom_path)
         finally:
             temporary_path.unlink(missing_ok=True)
@@ -452,10 +492,15 @@ class Handler(BaseHTTPRequestHandler):
     manager: Manager
 
     def _send(self, status: int, payload: dict[str, Any]) -> None:
+        if getattr(self, "audit_post", False):
+            self.manager.audit.record(self.path, status)
+            self.audit_post = False
         body = json.dumps(payload, ensure_ascii=True).encode("utf-8")
         try:
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -467,10 +512,10 @@ class Handler(BaseHTTPRequestHandler):
         if not header.startswith("Basic "):
             return False
         try:
-            user, _, password = base64.b64decode(header[6:]).decode("utf-8").partition(":")
+            user, _, password = base64.b64decode(header[6:], validate=True).decode("utf-8").partition(":")
         except (ValueError, UnicodeDecodeError):
             return False
-        return secrets.compare_digest(user, self.manager.admin_user) and secrets.compare_digest(password, self.manager.admin_password)
+        return secrets.compare_digest(user.encode(), self.manager.admin_user.encode()) and secrets.compare_digest(password.encode(), self.manager.admin_password.encode())
 
     def _require_auth(self) -> bool:
         if self._authenticated():
@@ -484,6 +529,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(HTTPStatus.UNAUTHORIZED)
             self.send_header("WWW-Authenticate", 'Basic realm="Bocki Grafana AIO"')
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -493,17 +540,61 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         if not self._require_auth():
             return
+        if self.path == "/api/security-center":
+            self._send(HTTPStatus.OK, security_report(self.manager))
+            return
+        if self.path == "/api/audit":
+            self._send(HTTPStatus.OK, self.manager.audit.snapshot())
+            return
+        if self.path == "/api/network-security":
+            self._send(HTTPStatus.OK, latest_monitoring(self.manager.jobs, "firewall-report"))
+            return
+        if self.path == "/api/monitoring-plus":
+            self._send(HTTPStatus.OK, {"settings": self.manager.energy.snapshot(), "energy": latest_monitoring(self.manager.jobs, "energy-report"), "alerting": latest_monitoring(self.manager.jobs, "alert-inventory")})
+            return
+        if self.path == "/api/doctor":
+            self._send(HTTPStatus.OK, latest_doctor(self.manager.jobs))
+            return
+        if self.path == "/api/inventory":
+            result = self.manager.inventory.snapshot(self.manager.config)
+            result["dashboard_published"] = self.manager.adaptive.snapshot()["published"]
+            result["host_dashboards"] = self.manager.host_dashboards.snapshot(self.manager.config)
+            result["module_labels"] = HOST_MODULE_LABELS
+            self._send(HTTPStatus.OK, result)
+            return
+        if self.path == "/api/jobs":
+            self._send(HTTPStatus.OK, {"jobs": self.manager.jobs.snapshot()})
+            return
+        if self.path == "/api/backups":
+            self._send(HTTPStatus.OK, {"backups": self.manager.backups.list()})
+            return
+        if self.path == "/api/backup-schedule":
+            self._send(HTTPStatus.OK, self.manager.backup_schedule.snapshot())
+            return
+        if self.path == "/api/update-preflight":
+            self._send(HTTPStatus.OK, {"reports": reports(self.manager.update_reports)})
+            return
+        if self.path == "/api/overview":
+            self._send(HTTPStatus.OK, overview(self.manager))
+            return
         if self.path == "/api/state":
             self._send(HTTPStatus.OK, self.manager.state())
+            return
+        if self.path == "/api/dashboard/v4":
+            self._send(HTTPStatus.OK, self.manager.adaptive.snapshot())
             return
         if self.path == "/api/config/telegraf":
             self._send(HTTPStatus.OK, {"config": self.manager.telegraf_config()})
             return
-        if self.path in {"/", "/index.html"}:
-            body = INDEX_HTML.encode("utf-8")
+        resource = asset(self.path)
+        if resource:
+            body, content_type = resource
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -529,15 +620,138 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.NOT_FOUND, {"error": "Nicht gefunden"})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def _mutation_allowed(self, api: bool = False) -> bool:
+        # Browser cross-origin forms cannot send this custom header without CORS.
+        if self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}:
+            self._send(HTTPStatus.FORBIDDEN, {"error": "Fremder Ursprung nicht erlaubt"})
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            try:
+                parsed = urlsplit(origin)
+            except ValueError:
+                self._send(HTTPStatus.FORBIDDEN, {"error": "Ungültiger Ursprung"})
+                return False
+            if parsed.scheme not in {"http", "https"} or parsed.netloc.lower() != self.headers.get("Host", "").lower():
+                self._send(HTTPStatus.FORBIDDEN, {"error": "Fremder Ursprung nicht erlaubt"})
+                return False
+        if api and self.headers.get("X-Bocki-Action") != "1":
+            self._send(HTTPStatus.FORBIDDEN, {"error": "Verwaltungsheader fehlt"})
+            return False
+        return True
+
+    def do_POST(self) -> None:
         if not self._require_auth():
             return
-        try:
-            if self.path.startswith(("/grafana", "/influxdb", "/loki", "/alloy")):
+        if self.path.startswith(("/grafana/", "/influxdb/", "/loki/", "/alloy/")):
+            if self._mutation_allowed():
                 self._proxy("POST")
-                return
+            return
+        self.audit_post = True
+        if not self._mutation_allowed(api=True):
+            return
+        if not self.manager.operation_lock.acquire(blocking=False):
+            self._send(HTTPStatus.CONFLICT, {"error": "Eine Verwaltungsaktion läuft bereits"})
+            return
+        transferred = False
+        try:
             length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 2_000_000 or self.headers.get("Transfer-Encoding"):
+                raise ValueError("Ungültige oder zu große Anfrage")
             payload = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(payload, dict):
+                raise ValueError("JSON-Objekt erwartet")
+            if self.path == "/api/energy-settings":
+                self._send(HTTPStatus.OK, self.manager.energy.configure(payload))
+                return
+            if self.path == "/api/inventory":
+                self.manager.inventory.configure(payload)
+                self._send(HTTPStatus.OK, self.manager.inventory.snapshot(self.manager.config))
+                return
+            if self.path == "/api/install-profile/preview":
+                self._send(HTTPStatus.OK, profile_preview(payload, self.manager.state()))
+                return
+            if self.path == "/api/inventory/host-modes":
+                if set(payload) != {"host", "uid", "modes"}:
+                    raise ValueError("Host und Modulkonfiguration erwartet")
+                self._send(HTTPStatus.OK, self.manager.host_dashboards.configure_modes(self.manager.config, payload["host"], payload["modes"], payload["uid"]))
+                return
+            if self.path == "/api/inventory/host-dashboard":
+                if set(payload) != {"host", "enabled"} or payload["enabled"] is not False:
+                    raise ValueError("Nur Pausieren hier erlaubt; Veröffentlichung über Job")
+                self.manager.host_dashboards.configure(self.manager.config, self.manager.inventory.snapshot(self.manager.config), payload["host"], False)
+                self._send(HTTPStatus.OK, self.manager.host_dashboards.snapshot(self.manager.config))
+                return
+            if self.path == "/api/inventory/agent-template":
+                self._send(HTTPStatus.OK, {"config": agent_template(payload)})
+                return
+            if self.path == "/api/backup-schedule":
+                self._send(HTTPStatus.OK, self.manager.backup_schedule.configure(payload))
+                return
+            if self.path == "/api/jobs":
+                kind = payload.get("kind")
+                backups = self.manager.backups
+                if kind == "energy-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in WINDOWS:
+                    work = lambda stage: energy_report(dict(self.manager.config), self.manager.energy, payload["hours"], stage)
+                elif kind == "firewall-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in FIREWALL_WINDOWS:
+                    work = lambda stage: firewall_report(dict(self.manager.config), payload["hours"], stage)
+                elif kind == "alert-inventory" and set(payload) == {"kind"}:
+                    def work(stage):
+                        stage("Grafana Alerting prüfen")
+                        return alert_inventory(dict(self.manager.config))
+                elif kind == "doctor" and set(payload) == {"kind"}:
+                    work = lambda stage: diagnose(self.manager, stage)
+                elif kind == "inventory-scan" and set(payload) == {"kind"}:
+                    if not self.manager.config.get("configured") or not self.manager.inventory.state["enabled"] or self.manager.inventory.invalid:
+                        raise ValueError("Inventar zuerst aktivieren und Stack konfigurieren")
+                    def work(stage):
+                        stage("Host-Metriken abfragen")
+                        result = self.manager.inventory.scan(dict(self.manager.config))
+                        self.manager.host_dashboards.sync(self.manager.config, result)
+                        if result["status"] != "ok":
+                            raise ValueError("Inventar-Abfrage nicht bestätigt")
+                        return {"hosts": len(result["hosts"])}
+                elif kind == "host-dashboard" and set(payload) == {"kind", "host"}:
+                    config = dict(self.manager.config)
+                    snapshot = self.manager.inventory.snapshot(config)
+                    name = payload["host"]
+                    if not isinstance(name, str) or not any(h["host"] == name for h in snapshot["hosts"]) or snapshot["status"] != "ok":
+                        raise ValueError("Zuerst Host erfolgreich erkennen")
+                    def work(stage):
+                        stage("Host-Dashboard veröffentlichen")
+                        ident = self.manager.host_dashboards.configure(config, snapshot, name, True)
+                        self.manager.host_dashboards.sync(config, snapshot, only=ident, force=True)
+                        result = self.manager.host_dashboards.snapshot(config)["entries"][name]
+                        if result["error"] or not result["published"]:
+                            raise ValueError("Grafana-Veröffentlichung nicht bestätigt")
+                        return {"dashboard_uid": ident}
+                elif kind == "backup" and set(payload) == {"kind"}:
+                    work = backups.create
+                elif kind in ("verify", "restore-modules") and set(payload) == ({"kind", "backup_id"} if kind == "verify" else {"kind", "backup_id", "confirm"}):
+                    ident = payload["backup_id"]
+                    backups._directory(ident)
+                    if kind == "restore-modules" and payload.get("confirm") is not True:
+                        raise ValueError("Wiederherstellung bestätigen")
+                    work = lambda stage: (backups.verify if kind == "verify" else backups.restore_modules)(ident, stage)
+                elif kind == "stage-image" and set(payload) == {"kind", "service"} and isinstance(payload.get("service"), str) and payload["service"] in SERVICE_DEFINITIONS:
+                    service = payload["service"]
+                    def work(stage):
+                        stage("Image laden: " + service)
+                        return run_worker(self.manager.docker, service, self.manager.update_reports)
+                else:
+                    raise ValueError("Unbekannte oder ungültige Job-Aktion")
+                job = self.manager.jobs.start_locked(kind, work, self.manager.operation_lock)
+                transferred = True
+                self._send(HTTPStatus.ACCEPTED, job)
+                return
+            if self.path in {"/api/manager/update", "/api/reinstall", "/api/stack/update"}:
+                self._send(HTTPStatus.CONFLICT, {"error": "Gesperrt: Container-Austausch und Rollback noch nicht freigegeben. Nur Image-Vorbereitung unterstützt."})
+                return
+            if self.path == "/api/dashboard/v4":
+                if not self.manager.config.get("configured"):
+                    raise ValueError("Zuerst den Stack konfigurieren")
+                self._send(HTTPStatus.OK, self.manager.adaptive.configure(payload, self.manager.config))
+                return
             if self.path == "/api/setup":
                 self._validate_setup(payload, bool(self.manager.config.get("configured")))
                 sync_result = self.manager.save_config(payload)
@@ -552,49 +766,45 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/install":
                 self._send(HTTPStatus.OK, self.manager.install_stack())
                 return
-            if self.path == "/api/reinstall":
-                if payload.get("confirm") is not True:
-                    raise ValueError("Reinstall muss bestaetigt werden")
-                self._send(HTTPStatus.OK, self.manager.reinstall_stack())
-                return
             if self.path == "/api/backup/dashboards":
-                backup_dir = self.manager.backup_grafana_dashboards()
-                self._send(HTTPStatus.OK, {"status": "backed-up", "backup": str(backup_dir)})
-                return
-            if self.path == "/api/manager/update":
-                if payload.get("confirm") is not True:
-                    raise ValueError("Manager-Update muss bestaetigt werden")
-                self._send(HTTPStatus.OK, self.manager.update_manager())
+                self._send(HTTPStatus.CONFLICT, {"error": "Dateikopie ersetzt: bitte verifizierten Backup-Job über /api/jobs verwenden"})
                 return
             if self.path.startswith("/api/stack/"):
                 action = self.path[len("/api/stack/"):]
-                if action == "update":
-                    if payload.get("confirm") is not True:
-                        raise ValueError("Stack-Update muss bestaetigt werden")
-                    result = self.manager.reinstall_stack()
-                else:
-                    result = self.manager.stack_action(action)
+                result = self.manager.stack_action(action)
                 self._send(HTTPStatus.OK, result)
                 return
             prefix = "/api/services/"
             if self.path.startswith(prefix):
                 service, action = self.path[len(prefix):].split("/", 1)
+                if action == "update":
+                    if service not in SERVICE_DEFINITIONS or payload:
+                        raise ValueError("Ungültiger Update-Auftrag")
+                    job = self.manager.jobs.start_locked("stage-image", lambda stage: run_worker(self.manager.docker, service, self.manager.update_reports), self.manager.operation_lock)
+                    transferred = True
+                    self._send(HTTPStatus.ACCEPTED, job)
+                    return
                 result = self.manager.service_action(service, action)
                 self._send(HTTPStatus.OK, result)
                 return
             self._send(HTTPStatus.NOT_FOUND, {"error": "Nicht gefunden"})
         except (ValueError, json.JSONDecodeError, DockerUnavailable, DockerApiError, OSError) as error:
             self._send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        finally:
+            if not transferred:
+                self.manager.operation_lock.release()
 
     def do_PUT(self) -> None:  # noqa: N802
         if not self._require_auth():
             return
-        self._proxy("PUT")
+        if self._mutation_allowed():
+            self._proxy("PUT")
 
     def do_DELETE(self) -> None:  # noqa: N802
         if not self._require_auth():
             return
-        self._proxy("DELETE")
+        if self._mutation_allowed():
+            self._proxy("DELETE")
 
     def _proxy(self, method: str) -> None:
         route, _, query = self.path.partition("?")
@@ -603,7 +813,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Dienst ist nicht im Netzwerk bocki-monitoring erreichbar"})
             return
         hostname, port, path = target
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0"))) if method in {"POST", "PUT", "DELETE"} else None
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 16_000_000 or self.headers.get("Transfer-Encoding") or len(getattr(self.headers, "get_all", lambda *_: [])("Content-Length", [])) > 1:
+                raise ValueError()
+        except ValueError:
+            self._send(HTTPStatus.BAD_REQUEST, {"error": "Ungültige oder zu große Proxy-Anfrage"})
+            return
+        body = self.rfile.read(length) if method in {"POST", "PUT", "DELETE"} else None
         connection = http.client.HTTPConnection(hostname, port, timeout=10)
         try:
             request_host = self.headers.get("Host", "")
@@ -638,6 +855,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _validate_setup(payload: dict[str, Any], configured: bool = False) -> None:
+        allowed = {"public_host", "grafana_admin_user", "grafana_admin_password", "influx_admin_password", "organization", "bucket", "retention", "uptime_kuma_url"}
+        if any(key not in allowed or not isinstance(value, str) for key, value in payload.items()):
+            raise ValueError("Unbekanntes oder ungültiges Setup-Feld")
         required = ("grafana_admin_password", "influx_admin_password")
         if not configured and any(not str(payload.get(key, "")).strip() for key in required):
             raise ValueError("Grafana- und InfluxDB-Passwort sind erforderlich")
@@ -651,46 +871,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: object) -> None:
         return
-
-
-INDEX_HTML = """<!doctype html>
-<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bocki Grafana AIO</title><style>
- :root{font-family:ui-sans-serif,system-ui,sans-serif;color:#17212b;background:#eef1ed}body{max-width:980px;margin:0 auto;padding:28px}header{border-bottom:1px solid #c9d1c8;margin-bottom:14px}h1{font-size:2rem;margin:0 0 8px;color:#174a4a}section{background:#fff;border:1px solid #d5ddd4;border-radius:8px;padding:20px;margin:14px 0;box-shadow:0 3px 12px #173b3b12}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}label{display:grid;gap:6px;font-size:.9rem}input{padding:10px;border:1px solid #bdc8be;border-radius:5px;font:inherit}button{background:#d85b35;color:#fff;border:0;border-radius:5px;padding:10px 14px;font:inherit;cursor:pointer}button:hover{background:#b94727}button:disabled{opacity:.5;cursor:progress}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-top:1px solid #e2e7e1}th{color:#607067;font-weight:600;font-size:.85rem}.muted{color:#607067}#message{min-height:1.5em}.badge{padding:3px 10px;border-radius:12px;font-size:.8rem;background:#e2e7e1;white-space:nowrap}.status-ok{background:#dff3e0;color:#1f7a35}.status-warn{background:#fdf1d8;color:#9a6b06}.status-bad{background:#fbdede;color:#a3272c}.actions button{margin:2px;padding:6px 10px;font-size:.78rem}.main-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 14px}.main-nav button{background:#fff;color:#174a4a;border:1px solid #bdc8be}.main-nav button.active{background:#174a4a;color:#fff;border-color:#174a4a}.view-section{display:none}.view-section.active{display:block}#central-log{position:sticky;bottom:12px;z-index:2}#live-log{background:#101a1a;color:#d7e6df;border-radius:6px;padding:10px;max-height:180px;overflow:auto;font-size:.78rem;white-space:pre-wrap}#progress{font-size:.9rem;font-weight:600;color:#174a4a}dialog#logs-modal{width:min(720px,90vw);border:1px solid #d5ddd4;border-radius:8px;padding:16px}#logs-content{white-space:pre-wrap;max-height:60vh;overflow:auto;background:#101a1a;color:#d7e6df;padding:12px;border-radius:6px;font-size:.78rem}</style></head>
-<body><header><h1>Bocki Grafana AIO</h1><p class="muted">Einrichtung und Status der Monitoring-Dienste</p><p class="muted">Der Manager kann sein Image selbst aktualisieren und mit der vorhandenen Container-Konfiguration neu starten.</p></header>
-<nav class="main-nav" aria-label="Hauptnavigation"><button class="active" data-view="setup-view" type="button">Ersteinrichtung</button><button data-view="services-view" type="button">Dienste</button><button data-view="telegraf-view" type="button">Telegraf</button></nav>
-<section id="setup-view" class="view-section active"><h2>Ersteinrichtung</h2><form id="setup"><div class="grid"><label>Server-IP oder Hostname<input name="public_host" placeholder="z.B. 192.168.8.111"></label><label>Grafana Benutzer<input name="grafana_admin_user" value="admin"></label><label>Grafana Passwort<input name="grafana_admin_password" type="password" placeholder="Leer lassen = unveraendert"></label><label>InfluxDB Passwort<input name="influx_admin_password" type="password" placeholder="Leer lassen = unveraendert"></label><label>Organisation<input name="organization" value="home"></label><label>Bucket<input name="bucket" value="homelab"></label><label>Retention<input name="retention" value="30d"></label><label>Uptime Kuma URL<input name="uptime_kuma_url" type="url" placeholder="http://uptime-kuma:3001"></label></div><p><button>Setup speichern</button></p></form><p id="message" class="muted"></p></section>
-<section id="services-view" class="view-section"><h2>Dienste</h2><p class="muted">Weboberflaechen und APIs sind ueber diesen Manager erreichbar:</p><p><button data-stack-action="start" type="button">Stack starten</button> <button data-stack-action="stop" type="button">Stack stoppen</button> <button data-stack-action="restart" type="button">Stack neu starten</button> <button data-stack-action="update" type="button">Stack aktualisieren</button> <button data-manager-action="update" type="button">Manager aktualisieren</button> <button data-manager-action="backup" type="button">Grafana sichern</button></p><table><thead><tr><th>Dienst</th><th>WebUI</th><th>IP / Port</th><th>Container</th><th>Status</th><th>Aktionen</th></tr></thead><tbody id="services"></tbody></table></section>
-<section id="telegraf-view" class="view-section"><h2>Telegraf-Konfiguration</h2><p class="muted">Die aktive Konfiguration wird vor dem Speichern gesichert und nach dem Speichern neu geladen.</p><textarea id="telegraf-config" rows="20" spellcheck="false" style="width:100%;box-sizing:border-box;font:12px monospace;padding:10px;border:1px solid #bdc8be;border-radius:5px"></textarea><p><button id="telegraf-load" type="button">Laden</button> <button id="telegraf-save" type="button">Speichern und neu starten</button></p></section>
-<section id="central-log"><h2>Zentrales Live-Log</h2><p id="progress">Bereit.</p><pre id="live-log">Noch keine Aktionen.</pre><p><button id="clear-log" type="button">Log leeren</button></p></section>
-<dialog id="logs-modal"><h3 id="logs-title"></h3><pre id="logs-content"></pre><p><button id="logs-close" type="button">Schliessen</button></p></dialog>
-<script>
-const managerOrigin=`${location.protocol}//${location.hostname}:8800`;
-const SERVICE_LINKS={grafana:`${managerOrigin}/grafana/`};
-const DIRECT_PORTS={influxdb:'influxdb_port',loki:'loki_port',alloy:'alloy_port'};
-let formFilled=false;
-const logStorageKey='bocki-aio-live-log';
-function restoreLog(){let entries=[];try{entries=JSON.parse(localStorage.getItem(logStorageKey)||'[]')}catch(error){localStorage.removeItem(logStorageKey)}if(!Array.isArray(entries)||!entries.length)return;document.getElementById('live-log').textContent=entries.join('\\n')+'\\n'}
-function logEvent(message){const log=document.getElementById('live-log');const time=new Date().toLocaleTimeString('de-DE');const entry=`[${time}] ${message}`;if(log.textContent==='Noch keine Aktionen.')log.textContent='';log.textContent+=entry+'\\n';const entries=log.textContent.trimEnd().split('\\n').slice(-200);localStorage.setItem(logStorageKey,JSON.stringify(entries));log.scrollTop=log.scrollHeight}
-function setProgress(message){document.getElementById('progress').textContent=message;logEvent(message)}
-function showError(message){document.getElementById('message').textContent=message;logEvent(message)}
-window.addEventListener('unhandledrejection',event=>{showError('Verbindung zum Manager fehlgeschlagen: '+(event.reason?.message||'keine Antwort'))});
-window.addEventListener('error',event=>{showError('WebUI-Fehler: '+event.message)});
-document.getElementById('clear-log').addEventListener('click',()=>{localStorage.removeItem(logStorageKey);document.getElementById('live-log').textContent='Noch keine Aktionen.'});restoreLog();
-document.querySelector('.main-nav').addEventListener('click',event=>{const button=event.target.closest('button[data-view]');if(!button)return;document.querySelectorAll('.main-nav button').forEach(item=>item.classList.toggle('active',item===button));document.querySelectorAll('.view-section').forEach(section=>section.classList.toggle('active',section.id===button.dataset.view));setProgress(`${button.textContent} geoeffnet`)})
-function statusClass(status){const s=status.toLowerCase();if(s.includes('unhealthy')||s.includes('exited')||s==='not-created')return 'status-bad';if(s.includes('starting')||s.includes('restarting'))return 'status-warn';if(s.includes('healthy')||s.startsWith('up'))return 'status-ok';return ''}
-async function state(){const response=await fetch('/api/state');const data=await response.json();document.getElementById('services').innerHTML=Object.entries(data.services).map(([name,item])=>{const link=SERVICE_LINKS[name]||(name==='loki'?`http://${location.hostname}:${data.config.loki_port}/ready`:DIRECT_PORTS[name]?`http://${location.hostname}:${data.config[DIRECT_PORTS[name]]}/`:'');const endpoint=name==='grafana'?`${location.host}/grafana/`:DIRECT_PORTS[name]?`${location.hostname}:${data.config[DIRECT_PORTS[name]]}`:'&ndash;';const webui=link?`<a href="${link}" target="_blank" rel="noreferrer">Oeffnen</a>`:'&ndash;';const actions=['start','stop','restart','update','logs'].concat(link?['check']:[]).map(action=>`<button data-service="${name}" data-action="${action}">${action==='check'?'WebUI pruefen':action}</button>`).join('');return `<tr><td><strong>${name}</strong></td><td>${webui}</td><td><code>${endpoint}</code></td><td><small class="muted">${item.container} &middot; ${item.image}</small></td><td><span class="badge ${statusClass(item.status)}">${item.status}</span></td><td class="actions">${actions}</td></tr>`}).join('');if(data.docker_error){document.getElementById('message').textContent='Docker-Fehler: '+data.docker_error;logEvent('Docker-Fehler: '+data.docker_error)}else if(data.last_error){document.getElementById('message').textContent='Letzter Installationsfehler: '+data.last_error;logEvent('Installationsfehler: '+data.last_error)}if(!formFilled){for(const [key,value] of Object.entries(data.config)){const field=document.querySelector(`#setup [name="${key}"]`);if(field&&field.type!=='password')field.value=value}formFilled=true}}
-document.getElementById('services').addEventListener('click',async event=>{const button=event.target.closest('button[data-action]');if(!button)return;const service=button.dataset.service,action=button.dataset.action;if(action==='check'){setProgress(`${service}: WebUI wird geprueft...`);const response=await fetch(`/api/services/${service}/webui-check`);const data=await response.json();const message=data.error?`${service}: WebUI-Pruefung fehlgeschlagen: ${data.error}`:data.reachable?`${service}: WebUI erreichbar (${data.status} ${data.reason})`:`${service}: WebUI nicht erreichbar: ${data.error||`${data.status} ${data.reason}`}`;document.getElementById('message').textContent=message;setProgress(message);return}if(action==='logs'){setProgress(`${service}: Container-Log wird geladen...`);const response=await fetch(`/api/services/${service}/logs`);const data=await response.json();document.getElementById('logs-title').textContent=`Logs: ${service}`;document.getElementById('logs-content').textContent=data.logs||data.error||'(keine Ausgabe)';document.getElementById('logs-modal').showModal();setProgress(data.error?`${service}: Log-Fehler: ${data.error}`:`${service}: Container-Log geladen`);return}button.disabled=true;setProgress(`${service}: ${action} gestartet...`);const response=await fetch(`/api/services/${service}/${action}`,{method:'POST'});const data=await response.json();button.disabled=false;if(data.error){document.getElementById('message').textContent=data.error;setProgress(`${service}: ${action} fehlgeschlagen: ${data.error}`);return}document.getElementById('message').textContent=action==='update'?(data.update_available?`Neues Image fuer ${service} heruntergeladen - Neustart empfohlen.`:`${service} ist bereits aktuell.`):`${service}: ${action} ausgefuehrt.`;setProgress(document.getElementById('message').textContent);state()});
-document.getElementById('logs-close').addEventListener('click',()=>document.getElementById('logs-modal').close());
-async function loadTelegraf(){setProgress('Telegraf-Konfiguration wird geladen...');const response=await fetch('/api/config/telegraf');const data=await response.json();if(data.error){setProgress('Telegraf-Laden fehlgeschlagen: '+data.error);return}document.getElementById('telegraf-config').value=data.config;setProgress('Telegraf-Konfiguration geladen')}
-document.getElementById('telegraf-load').addEventListener('click',loadTelegraf);
-document.getElementById('telegraf-save').addEventListener('click',async()=>{const button=document.getElementById('telegraf-save');button.disabled=true;setProgress('Telegraf-Konfiguration wird gespeichert...');const response=await fetch('/api/config/telegraf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({config:document.getElementById('telegraf-config').value})});const data=await response.json();button.disabled=false;if(data.error){setProgress('Telegraf-Speichern fehlgeschlagen: '+data.error);document.getElementById('message').textContent=data.error;return}document.getElementById('message').textContent='Telegraf-Konfiguration gespeichert und Telegraf neu gestartet.';setProgress(document.getElementById('message').textContent)});loadTelegraf();
-document.querySelector('[data-stack-action="start"]').parentElement.addEventListener('click',async event=>{const button=event.target.closest('[data-stack-action]');if(!button)return;const action=button.dataset.stackAction;const update=action==='update';if((action==='stop'||action==='restart'||update)&&!confirm(update?'Alle fuenf Fachcontainer werden aktualisiert und neu erstellt. Persistent gespeicherte Daten bleiben erhalten. Fortfahren?':`Alle fuenf Fachcontainer werden ${action==='stop'?'gestoppt':'neu gestartet'}. Fortfahren?`))return;button.disabled=true;setProgress(`Stack: ${action} gestartet...`);const response=await fetch(`/api/stack/${action}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(update?{confirm:true}:{})});const data=await response.json();button.disabled=false;const message=data.error||`Stack: ${action} abgeschlossen.`;document.getElementById('message').textContent=message;setProgress(message);state()});
-document.querySelector('[data-manager-action="update"]').addEventListener('click',async event=>{const button=event.currentTarget;if(!confirm('Der Manager wird aktualisiert und kurz neu gestartet. Persistent gespeicherte Daten bleiben erhalten. Fortfahren?'))return;button.disabled=true;setProgress('Manager-Update wird vorbereitet...');try{const response=await fetch('/api/manager/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({confirm:true})});const data=await response.json();if(data.error){throw new Error(data.error)}setProgress(data.status==='already-current'?'Manager ist bereits aktuell.':'Manager wurde neu erstellt; Seite wird neu geladen.');if(data.status==='recreated')setTimeout(()=>location.reload(),3000)}catch(error){setProgress(`Manager-Update fehlgeschlagen: ${error.message}`)}finally{if(!button.dataset.reloading)button.disabled=false}});
-document.querySelector('[data-manager-action="backup"]').addEventListener('click',async event=>{const button=event.currentTarget;button.disabled=true;setProgress('Grafana-Backup wird erstellt...');try{const response=await fetch('/api/backup/dashboards',{method:'POST'});const data=await response.json();if(data.error){throw new Error(data.error)}setProgress(`Grafana-Backup erstellt: ${data.backup}`)}catch(error){setProgress(`Grafana-Backup fehlgeschlagen: ${error.message}`)}finally{button.disabled=false}});
-document.getElementById('setup').addEventListener('submit',async event=>{event.preventDefault();const payload=Object.fromEntries(new FormData(event.target));setProgress('Konfiguration wird gespeichert...');const response=await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const data=await response.json();if(data.error){document.getElementById('message').textContent=data.error;setProgress(`Setup fehlgeschlagen: ${data.error}`);return}document.getElementById('message').textContent='Konfiguration erfolgreich gespeichert.';setProgress('Konfiguration gespeichert; Containerstatus wird geprueft...');const fieldLabels={public_host:'Server-IP/Hostname',organization:'Organisation',bucket:'Bucket',retention:'Retention',grafana_admin_user:'Grafana Benutzer',grafana_admin_password:'Grafana Passwort',influx_admin_password:'InfluxDB Passwort'};(data.changed_fields||[]).forEach(field=>{logEvent(`Geaendert: ${fieldLabels[field]||field}`)});if(data.grafana_password_synced===true){logEvent('Grafana-Passwort wurde im laufenden Container sofort aktualisiert.')}else if(data.grafana_password_synced===false){logEvent('Grafana-Passwort konnte nicht sofort gesetzt werden (Container laeuft evtl. noch nicht).')}if(data.influx_password_synced===true){logEvent('InfluxDB-Passwort wurde im laufenden Container sofort aktualisiert.')}else if(data.influx_password_synced===false){logEvent('InfluxDB-Passwort konnte nicht sofort gesetzt werden (Container laeuft evtl. noch nicht).')}const install=await fetch('/api/install',{method:'POST'});const result=await install.json();if(result.error){document.getElementById('message').textContent=result.error;setProgress(`Installation fehlgeschlagen: ${result.error}`)}else{document.getElementById('message').textContent=`Konfiguration gespeichert; ${result.created.length} neue Dienste erstellt.`;setProgress(`Installation abgeschlossen: ${result.created.length} neue Dienste erstellt`)}state()});setInterval(state,5000);state();
-</script></body></html>"""
-
 
 
 def running_processes() -> list[str]:
@@ -724,14 +904,25 @@ def main() -> None:
     print(f"Bocki Grafana AIO version={os.getenv('AIO_VERSION', 'unknown')}")
     print(f"Bocki Grafana AIO commit={os.getenv('AIO_COMMIT', 'unknown')}")
     print(f"Bocki Grafana AIO listening on {args.bind}:{args.port}")
-    print(f"Manager-Login: Benutzer={manager.admin_user} Passwort={manager.admin_password}")
+    print(f"Manager-Login: Benutzer={manager.admin_user}; Passwort über AIO_ADMIN_PASSWORD oder /data/admin_password.txt")
     print("Running processes:")
     for process in running_processes():
         print(f"  {process}")
     print("Managed services:")
     for service, details in manager._containers_by_service().items():
         print(f"  {service}: {details['status']}")
-    server.serve_forever()
+    stop = threading.Event()
+    worker = threading.Thread(target=manager.adaptive.run, args=(lambda: dict(manager.config), stop, manager.operation_lock), daemon=True)
+    worker.start()
+    scheduler = threading.Thread(target=manager.backup_schedule.run, args=(stop,), daemon=True)
+    scheduler.start()
+    discovery = threading.Thread(target=manager.inventory.run, args=(lambda: dict(manager.config), stop, manager.operation_lock, manager.host_dashboards.sync), daemon=True)
+    discovery.start()
+    try:
+        server.serve_forever()
+    finally:
+        stop.set()
+        server.server_close()
 
 
 if __name__ == "__main__":

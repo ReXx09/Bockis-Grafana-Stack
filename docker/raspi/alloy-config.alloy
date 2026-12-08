@@ -4,24 +4,26 @@ logging {
 
 loki.source.syslog "opnsense" {
   listener {
-    address       = "0.0.0.0:5514"
-    protocol      = "udp"
+    address = "0.0.0.0:5514"
+    protocol = "udp"
     syslog_format = "rfc3164"
-    labels = {
-      source  = "opnsense",
-      service = "filterlog",
-    }
+    labels = { source = "opnsense", service = "filterlog" }
   }
-
   forward_to = [loki.process.filterlog.receiver]
 }
 
 loki.process "filterlog" {
   stage.regex {
-    expression = "filterlog: [^,]*,[^,]*,[^,]*,[^,]*,(?P<interface>[^,]*),[^,]*,(?P<action>[^,]*),(?P<direction>[^,]*),[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,(?P<protocol>[^,]*),[^,]*,(?P<source_ip>[^,]*),(?P<destination_ip>[^,]*),(?P<source_port>[^,]*),(?P<destination_port>[^,]*)"
+    expression = "^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<interface>[^,]+),[^,]*,(?P<action>pass|block|reject|match|nat|rdr),(?P<direction>in|out),(?P<family>4),(?:[^,]*,){7}(?P<protocol>[^,]+),[^,]*,(?P<source_ip>[^,]+),(?P<destination_ip>[^,]+)(?:,|$)"
+  }
+  stage.regex {
+    expression = "^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<interface>[^,]+),[^,]*,(?P<action>pass|block|reject|match|nat|rdr),(?P<direction>in|out),(?P<family>6),(?:[^,]*,){3}(?P<protocol>[^,]+),[^,]*,[^,]*,(?P<source_ip>[^,]+),(?P<destination_ip>[^,]+)(?:,|$)"
+  }
+  stage.regex {
+    expression = "^(?:[^\\n]*filterlog:[ ]*)?-?[0-9]+,[^,]*,[^,]*,[^,]*,(?P<interface>[^,]+),[^,]*,(?P<action>pass|block|reject|match|nat|rdr),(?P<direction>in|out),(?:4,(?:[^,]*,){7}(?i:tcp|udp),[^,]*,|6,(?:[^,]*,){3}(?i:tcp|udp),[^,]*,[^,]*,)[^,]+,[^,]+,(?P<source_port>[0-9]+),(?P<destination_port>[0-9]+)(?:,|$)"
   }
   stage.labels {
-    values = { action = "action", direction = "direction", interface = "interface", protocol = "protocol" }
+    values = { action = "action", direction = "direction", interface = "interface", protocol = "protocol", family = "family" }
   }
   stage.structured_metadata {
     values = { source_ip = "source_ip", destination_ip = "destination_ip", source_port = "source_port", destination_port = "destination_port" }

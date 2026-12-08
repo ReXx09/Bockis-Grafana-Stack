@@ -16,16 +16,33 @@ Der Manager aktualisiert sich nicht selbst. Nach einem neuen GHCR-Image in Unrai
 
 ## Login
 
-Die WebUI ist per HTTP Basic-Auth geschuetzt. Benutzername/Passwort koennen ueber die Container-Variablen `AIO_ADMIN_USER` / `AIO_ADMIN_PASSWORD` gesetzt werden. Ohne `AIO_ADMIN_PASSWORD` wird beim ersten Start ein zufaelliges Passwort erzeugt, unter `/data/admin_password.txt` gespeichert und einmalig im Container-Log ausgegeben.
+Die WebUI ist per HTTP Basic-Auth geschuetzt. Benutzername/Passwort koennen ueber die Container-Variablen `AIO_ADMIN_USER` / `AIO_ADMIN_PASSWORD` gesetzt werden. Ohne `AIO_ADMIN_PASSWORD` wird beim ersten Start ein zufaelliges Passwort erzeugt, unter `/data/admin_password.txt` gespeichert mit Dateirechten 0600 gespeichert. Das Passwort wird nicht mehr ins Container-Log geschrieben.
 
 ## Dienste-Aktionen
 
-Pro Dienst stehen in der Tabelle Buttons fuer Start/Stop/Restart/Update sowie ein Log-Viewer zur Verfuegung. Bei Diensten mit WebUI kann **WebUI pruefen** die Verbindung vom Manager zum Container testen und HTTP-Status oder konkrete Verbindungsfehler ins Live-Log schreiben. Beim Update wird das Image neu gezogen und angezeigt, ob sich die Image-ID geaendert hat (Neustart des Dienstes noetig, um das neue Image zu verwenden).
+Start, Stopp, Neustart, Image laden und Logs. Der Download eines Images ersetzt keinen laufenden Container; auch ein einfacher Neustart nutzt weiterhin das alte Image. Die Übersicht prüft HTTP-Bereitschaft und CPU-Metriken im Bucket separat.
 
 ## Stack neu erstellen
 
-Der Button **Stack neu erstellen** entfernt und erstellt die fuenf vom Manager verwalteten Fachcontainer mit den aktuellen Images und der aktuellen Konfiguration neu. Vorher werden `config.json`, das Admin-Geheimnis und die generierten Dateien unter `/data/backups/` gesichert. Die persistenten Bind-Mounts unter `AIO_HOST_DATA_DIR` werden nicht geloescht. Der Manager-Container selbst bleibt unter Kontrolle von Unraid und wird durch diese Funktion nicht ersetzt.
+In V5.0 sind Selbstupdate, Stack-Reinstall und Stack-Update in der HTTP-API bewusst gesperrt. Fehlende Dienste können weiterhin installiert werden. Änderungen am Setup konfigurieren vorhandene Container nicht automatisch neu. Produktive Updates nur über Unraid nach geprüftem Backup.
 
 ## Telegraf-Konfiguration
 
 Im Bereich **Telegraf-Konfiguration** kann die aktive Konfiguration geladen und bearbeitet werden. Beim Speichern wird die TOML-Syntax geprüft, die vorherige benutzerdefinierte Datei unter `/data/backups/telegraf/` gesichert und der Inhalt persistent als `telegraf.custom.conf` unter `AIO_HOST_DATA_DIR` abgelegt. Anschliessend wird die generierte Konfiguration aktualisiert und der Telegraf-Container neu gestartet. Die benutzerdefinierte Datei hat auch nach einem Stack-Neuaufbau Vorrang vor der Standardkonfiguration.
+
+## Dashboard V3 (alternativ zu bestehenden Dashboards)
+
+Vier neue Dashboards mit eigenen UIDs, Host-Auswahl und einheitlichem Raster werden
+bei der Erstellung des Grafana-Containers automatisch provisioniert. Für bestehende
+Installationen empfiehlt sich zunächst der manuelle Import der JSON-Dateien:
+
+```sh
+python -m aio.dashboards.v3 ./dashboard-imports
+```
+
+Details, Import-Anleitung, Einschränkungen und priorisierter Stack-Review:
+[Review und Dashboard V3](../docs/REVIEW-V3.md).
+
+## Adaptive V4 (Preview)
+
+Der Reiter Dashboard-Module steuert die adaptive Homelab-Übersicht. Die Automatik ist standardmäßig deaktiviert. Details zur lokalen Installation, USV und Datenerkennung: [V4-Dokumentation](../docs/ADAPTIVE-V4.md).
