@@ -63,6 +63,10 @@ class Jobs:
             self._change(record, status='running', stage='Wird ausgeführt')
             LOG.info('Job %s started', job_kind(record['kind']))
             result = work(lambda stage: self._change(record, stage=stage))
+            if record['kind'] == 'dashboard-archive-batch' and result.get('archive_outcome') != 'complete':
+                self._change(record, status='failed', stage='Archivierung teilweise / nicht bestätigt; Liste neu prüfen', result=result, finished=now())
+                LOG.warning('Job %s incomplete; see job history', job_kind(record['kind']))
+                return
             self._change(record, status='succeeded', stage='Abgeschlossen', result=result, finished=now())
             LOG.info('Job %s succeeded', job_kind(record['kind']))
         except Exception as exc:
