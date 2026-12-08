@@ -66,6 +66,13 @@ jobs:
                   assert c._get(cfg,item["uid"])["meta"]["folderUid"]==c.ARCHIVE_UID
               assert c._get(cfg,"my-own")["dashboard"]["title"]=="Custom"
               assert c._get(cfg,"bocki-opnsense-v2")["meta"]["provisioned"]
+              from aio import dashboard_folders as folders
+              with patch.object(folders,"_api",c._api):
+                  archived=c._get(cfg,"bocki-unraid")["dashboard"]
+                  original_backup=next(x["backup"] for x in result["archived"] if x["uid"]=="bocki-unraid")
+                  restored=folders.restore(cfg,Path(tmp),{"uid":"bocki-unraid","version":archived["version"],"backup":original_backup,"confirm":True})
+                  assert c._get(cfg,"bocki-unraid")["dashboard"]["title"]=="Unraid legacy"
+                  assert restored["folder_uid"]==""
               from aio.dashboards import v4, host, security
               from aio import adaptive
               fields=set().union(*map(set,v4.FIELDS.values()))
@@ -89,4 +96,8 @@ jobs:
                   model=security.dashboard(geo)
                   c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":model,"overwrite":False})
                   assert c._get(cfg,model["uid"])["dashboard"]["uid"]==model["uid"]
+                  existing=c._get(cfg,model["uid"])["dashboard"]
+                  moved=folders.organize(cfg,Path(tmp),{"uid":model["uid"],"version":existing["version"],"confirm":True})
+                  assert moved["folder_uid"]=="bocki-security"
+                  assert c._get(cfg,model["uid"])["meta"]["folderUid"]=="bocki-security"
           PY
