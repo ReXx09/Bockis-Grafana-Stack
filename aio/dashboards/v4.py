@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import zlib
-from . import v3, security, presentation, health_strip
+from . import v3, security, presentation, health_strip, alerts
 
 UID = 'bocki-adaptive-v4'
 MANAGED_TAG = 'bocki-v4-managed'
@@ -115,6 +115,7 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
         sections[0][1].append(text_panel('Datenerfassung · Modulstatus',message))
     if summaries:
         sections[0][1].extend(summaries)
+    sections[0][1].append(alerts.panel())
     if errors:
         sections.insert(0, ('Datenerfassung', [text_panel('Erkennung eingeschränkt', '**Datenquelle nicht prüfbar.** Bereits bekannte Module bleiben erhalten. Details im AIO-Manager.')]))
     for module in ('ups','smart','storage','temperature','docker','network','firewall','kuma'):

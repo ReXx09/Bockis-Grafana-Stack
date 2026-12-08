@@ -21,7 +21,7 @@ from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
 from .dashboard_catalog import (catalog as dashboard_catalog, archive as archive_dashboard,
                                 archive_batch, validate_batch)
-from . import dashboard_home, dashboard_migration, dashboard_folders
+from . import dashboard_home, dashboard_migration, dashboard_folders, alert_center
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -555,6 +555,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/network-security":
             self._send(HTTPStatus.OK, latest_monitoring(self.manager.jobs, "firewall-report"))
+            return
+        if self.path == "/api/alert-center":
+            self._send(HTTPStatus.OK, alert_center.live(dict(self.manager.config)))
             return
         if self.path == "/api/monitoring-plus":
             self._send(HTTPStatus.OK, {"settings": self.manager.energy.snapshot(), "energy": latest_monitoring(self.manager.jobs, "energy-report"), "alerting": latest_monitoring(self.manager.jobs, "alert-inventory")})

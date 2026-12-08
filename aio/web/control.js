@@ -8,7 +8,7 @@ function button(text,action){const el=document.createElement('button');el.type='
 function note(message){$('notice').textContent=message;$('progress').textContent=message;const log=$('live-log');if(log.textContent==='Noch keine Aktionen.')log.textContent='';log.textContent=(log.textContent+`[${new Date().toLocaleTimeString('de-DE')}] ${message}\n`).split('\n').slice(-200).join('\n')}
 let busy=false;let configured=false;let filled=false;let checking=false;
 async function run(message,fn){if(busy)return;busy=true;note(message);try{await fn()}catch(err){note('Fehler: '+err.message)}finally{busy=false}}
-function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view'){run('Dashboards prüfen …',loadCatalog);loadHome();}if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view')loadPlus(true).catch(e=>note(e.message));if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
+function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view'){run('Dashboards prüfen …',loadCatalog);loadHome();}if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view'){loadPlus(true).catch(e=>note(e.message));loadLiveAlerts();}if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
 for(const el of document.querySelectorAll('[data-view],[data-go]'))el.addEventListener('click',()=>view(el.dataset.view||el.dataset.go));
 function theme(value){document.documentElement.dataset.theme=value;$('theme').textContent=value==='light'?'Dark Mode':'Light Mode';try{localStorage.setItem('bocki-theme',value)}catch{}}
 try{theme(localStorage.getItem('bocki-theme')==='light'?'light':'dark')}catch{theme('dark')}
@@ -191,3 +191,21 @@ $('catalog-batch').addEventListener('click',()=>{
   clearArchiveSelection();
   run('Archivierung anfordern …',()=>startJob({kind:'dashboard-archive-batch',items,confirm:true}));
 });
+
+let liveAlertsLoading=false;
+async function loadLiveAlerts(){
+  if(liveAlertsLoading)return;
+  liveAlertsLoading=true;$('alert-live-refresh').disabled=true;
+  const keys=['rules','firing','pending','no_data','error','unknown'];
+  for(const key of keys)$('live-'+key).textContent='—';
+  $('alert-live-status').textContent='Regelzustände werden geprüft …';
+  try{
+    const r=await api('/api/alert-center');
+    if(r.status!=='observed'||!r.counts){$('alert-live-status').textContent='Regelzustände nicht prüfbar. Grafana und Berechtigungen prüfen.';return}
+    for(const key of keys)$('live-'+key).textContent=r.counts[key]??'—';
+    $('alert-live-status').textContent=new Date(r.checked_at*1000).toLocaleString('de-DE')+' · '+(r.counts.rules===0?'Keine sichtbaren Alarmregeln. In Grafana einrichten.':'Regelzustände gelesen. Nicht als vollständigen Gesundheitsnachweis verwenden.');
+  }catch(e){$('alert-live-status').textContent='Regelzustände nicht prüfbar.'}
+  finally{liveAlertsLoading=false;$('alert-live-refresh').disabled=false}
+}
+$('alert-live-refresh').addEventListener('click',loadLiveAlerts);
+setInterval(()=>{if(!document.hidden&&$('monitoring-view').classList.contains('active'))loadLiveAlerts()},60000);
