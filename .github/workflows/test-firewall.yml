@@ -41,7 +41,8 @@ jobs:
           from aio.dashboards import security
           from aio.network_security import summarize, SELECTOR
           sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
-          stamp=datetime.now().strftime('%b %d %H:%M:%S')
+          now=datetime.now()
+          stamp=f'{now:%b} {now.day:2d} {now:%H:%M:%S}'
           for line in (IP4,IP6,ICMP):
               sock.sendto(f'<134>{stamp} firewall filterlog: {line}'.encode(),('127.0.0.1',5514))
           sock.close()
