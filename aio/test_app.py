@@ -389,7 +389,7 @@ class ManagerTests(unittest.TestCase):
             self.assertTrue((root / "data" / "generated" / "telegraf.conf").exists())
             dashboard_provider = (root / "data" / "generated" / "grafana-dashboards.yml").read_text(encoding="utf-8")
             self.assertIn("allowUiUpdates: true", dashboard_provider)
-            self.assertIn("disableDeletion: false", dashboard_provider)
+            self.assertIn("disableDeletion: true", dashboard_provider)
             self.assertIn("updateIntervalSeconds: 0", dashboard_provider)
             specs = [call[2] for call in docker.calls if call[0] == "create"]
             telegraf_spec = next(spec for spec in specs if spec["Image"] == "ghcr.io/rexx09/bockis-telegraf:1.34-smart")
@@ -495,8 +495,8 @@ class ManagerTests(unittest.TestCase):
             manager.install_stack()
 
             self.assertEqual(dashboard_path.read_text(encoding="utf-8"), '{"title":"Meine UI-Anpassung"}\n')
-            self.assertFalse((persisted_dashboards / "bocki-all-in-one-v1.json").exists())
-            self.assertFalse((persisted_dashboards / "opnsense-firewall-v1.json").exists())
+            self.assertEqual(json.loads((persisted_dashboards / "bocki-all-in-one-v1.json").read_text())["uid"], "bocki-all-in-one")
+            self.assertEqual(json.loads((persisted_dashboards / "opnsense-firewall-v1.json").read_text())["uid"], "bocki-opnsense-firewall")
 
     def test_reprovision_keeps_existing_v2_dashboard_file(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -514,7 +514,7 @@ class ManagerTests(unittest.TestCase):
 
             self.assertEqual(dashboard_path.read_text(encoding="utf-8"), '{"title":"Meine Unraid UI-Anpassung"}\n')
 
-    def test_reprovision_migrates_old_overview_v2(self):
+    def test_reprovision_preserves_old_overview_v2(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             socket_path = root / "docker.sock"
@@ -533,7 +533,7 @@ class ManagerTests(unittest.TestCase):
 
             migrated = json.loads(dashboard_path.read_text(encoding="utf-8"))
             self.assertEqual(migrated["uid"], "bocki-all-in-one-v2")
-            self.assertIn("Server Hardware", {panel["title"] for panel in migrated["panels"] if panel["type"] == "row"})
+            self.assertEqual(migrated["panels"], [{"type":"row","title":"Uebersicht"}])
 
     def test_reinstall_recreates_services_and_keeps_data(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import zlib
-from . import v3, security, presentation
+from . import v3, security, presentation, health_strip
 
 UID = 'bocki-adaptive-v4'
 MANAGED_TAG = 'bocki-v4-managed'
@@ -104,6 +104,17 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
     modes, errors = modes or {}, errors or {}
     seen, fresh = set(seen), set(fresh)
     sections = [('System · Status',v3.status()), ('System · Verlauf',v3.trends())]
+    summaries = health_strip.summaries(modes, seen)
+    active = [k for k in LABELS if selected(k, modes, seen)]
+    if active:
+        warnings = [LABELS[k] for k in active if module_status(k,seen,fresh,errors) != 'Erkannt']
+        message = ('**Datenerfassung:** ' + str(len(active)-len(warnings)) + '/' + str(len(active)) +
+                   ' sichtbare Module mit aktuellen bekannten Feldern. ' +
+                   ('**Prüfen:** ' + ', '.join(warnings) + '. ' if warnings else '') +
+                   'Stackweit, unabhängig vom Hostfilter. Keine Aussage über die Gesundheit aller Geräte.')
+        sections[0][1].append(text_panel('Datenerfassung · Modulstatus',message))
+    if summaries:
+        sections[0][1].extend(summaries)
     if errors:
         sections.insert(0, ('Datenerfassung', [text_panel('Erkennung eingeschränkt', '**Datenquelle nicht prüfbar.** Bereits bekannte Module bleiben erhalten. Details im AIO-Manager.')]))
     for module in ('ups','smart','storage','temperature','docker','network','firewall','kuma'):

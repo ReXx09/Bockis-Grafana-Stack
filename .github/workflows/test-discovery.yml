@@ -80,6 +80,26 @@ jobs:
                               status,raw=request('127.0.0.1',18086,'/api/v2/query?org=ci',method='POST',headers={'Authorization':'Token '+token,'Content-Type':'application/vnd.flux','Accept':'application/csv'},body=query.encode())
                               assert status==200 and b'error,reference' not in raw, (status,raw[:1000])
                               assert ('raspi-ci' if h['host']=='unraid-ci' else 'unraid-ci').encode() not in raw, raw[:1000]
+          # Real worst-reported health values: no fake healthy values for absent hosts.
+          from aio.dashboards.health_strip import summaries
+          from datetime import datetime, timezone
+          import csv, io
+          now=int(time.time())-5
+          data=('smart_device,host=health-ci,device=sda health_ok=true '+str(now)+'\n'
+                'smart_device,host=health-ci,device=sdb health_ok=false '+str(now)+'\n'
+                'disk,host=health-ci,path=/a used_percent=30.0 '+str(now)+'\n'
+                'disk,host=health-ci,path=/b used_percent=95.0 '+str(now)+'\n'
+                'apcupsd,host=health-ci battery_charge_percent=20.0 '+str(now)).encode()
+          status,_=request('127.0.0.1',18086,'/api/v2/write?org=ci&bucket=metrics&precision=s',method='POST',headers=headers,body=data)
+          assert status==204,status
+          stop=datetime.fromtimestamp(now+2,timezone.utc).isoformat().replace('+00:00','Z')
+          for panel,expected in zip(summaries({},{"smart_device/health_ok","disk/used_percent","apcupsd/battery_charge_percent"}),(0,95,20)):
+              q=panel['targets'][0]['query'].replace('v.defaultBucket','"metrics"').replace('v.timeRangeStop',stop).replace('${host:regex}','health-ci')
+              status,raw=request('127.0.0.1',18086,'/api/v2/query?org=ci',method='POST',headers={'Authorization':'Token '+token,'Content-Type':'application/vnd.flux','Accept':'application/csv'},body=q.encode())
+              assert status==200 and b'error,reference' not in raw,(status,raw[:1000])
+              lines=[line for line in raw.decode().splitlines() if line and not line.startswith('#')]
+              table=list(csv.DictReader(io.StringIO('\n'.join(lines))))
+              assert len(table)==1 and float(table[0]['_value'])==expected,table
           # Real cumulative counters: separate hosts, a reset, and no energy extrapolation.
           from aio.monitoring_plus import EnergySettings, energy_report
           now = int(time.time()) - 10
