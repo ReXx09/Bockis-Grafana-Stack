@@ -21,7 +21,7 @@ from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
 from .dashboard_catalog import (catalog as dashboard_catalog, archive as archive_dashboard,
                                 archive_batch, validate_batch)
-from . import dashboard_home, dashboard_migration, dashboard_folders, alert_center
+from . import dashboard_home, dashboard_migration, dashboard_folders, alert_center, alert_rules
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -556,6 +556,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/network-security":
             self._send(HTTPStatus.OK, latest_monitoring(self.manager.jobs, "firewall-report"))
             return
+        if self.path == "/api/alert-rules/preview":
+            try:
+                self._send(HTTPStatus.OK, alert_rules.preview(self.manager))
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                self._send(HTTPStatus.BAD_GATEWAY, {"error":"Alarmvorschläge nicht prüfbar. InfluxDB, Grafana-Datenquelle und Berechtigungen prüfen."})
+            return
         if self.path == "/api/alert-center":
             self._send(HTTPStatus.OK, alert_center.live(dict(self.manager.config)))
             return
@@ -692,6 +698,14 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("JSON-Objekt erwartet")
+            if self.path == "/api/alert-rules/create":
+                try:
+                    result = alert_rules.create(self.manager, payload)
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                    self._send(HTTPStatus.BAD_REQUEST, {"error":"Regelerstellung nicht bestätigt. Grafana prüfen und Vorschau neu laden; keine blinde Wiederholung."})
+                    return
+                self._send(HTTPStatus.OK, result)
+                return
             if self.path == "/api/dashboard-home":
                 try:
                     result = dashboard_home.set_home(dict(self.manager.config), self.manager.data_dir, payload)

@@ -37,9 +37,10 @@ def checked(status, raw):
     return raw
 
 
-def influx_fields(config):
-    pairs = sorted(ALL_FIELDS - {'loki/filterlog'})
-    clauses = ' or '.join(f'(r._measurement == {json.dumps(m)} and r._field == {json.dumps(f)})' for m,f in (key.split('/') for key in pairs))
+def influx_fields(config, fields=None):
+    allowed = ALL_FIELDS - {'loki/filterlog'} if fields is None else set(fields)
+    pairs = sorted(allowed)
+    clauses = ' or '.join(f'(r._measurement == {json.dumps(m)} and r._field == {json.dumps(f)}' + (' and r.cpu == "cpu-total"' if (m,f)==('cpu','usage_idle') else '') + ')' for m,f in (key.split('/') for key in pairs))
     query = (f'from(bucket: {json.dumps(config["bucket"])}) |> range(start: -15m)'
              f' |> filter(fn: (r) => {clauses})'
              ' |> keep(columns: ["_measurement", "_field", "_time"])'
@@ -57,7 +58,7 @@ def influx_fields(config):
             raise ValueError('Flux-Abfrage meldet einen Fehler')
         if header is not None and len(row)==len(header):
             d=dict(zip(header,row)); key=d['_measurement']+'/'+d['_field']
-            if key in ALL_FIELDS:
+            if key in allowed:
                 result.add(key)
     return result
 

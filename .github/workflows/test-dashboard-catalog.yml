@@ -91,6 +91,20 @@ jobs:
                   status=alert_center.live(dict(cfg,configured=True))
                   assert status["status"]=="observed",status
                   assert status["counts"]["rules"]==0,status
+              from aio import alert_rules
+              from types import SimpleNamespace
+              c._api(cfg,"/datasources",method="POST",accepted=(200,),body={"uid":"InfluxDB","name":"InfluxDB","type":"influxdb","access":"proxy","url":"http://127.0.0.1:8086","jsonData":{"version":"Flux","organization":"ci","defaultBucket":"metrics"}})
+              manager=SimpleNamespace(config=dict(cfg,configured=True,bucket="metrics",organization="ci"),adaptive=SimpleNamespace(snapshot=lambda:{"modules":[]}))
+              with patch.object(alert_rules,"_api",c._api),patch.object(alert_rules,"influx_fields",return_value={"cpu/usage_idle"}):
+                  proposal=alert_rules.preview(manager)["rules"][0]
+                  made=alert_rules.create(manager,{"key":proposal["key"],"fingerprint":proposal["fingerprint"],"confirm":True})
+                  assert made["paused"],made
+                  _,rule=c._api(cfg,alert_rules.RULE_PATH+"/"+made["uid"])
+                  assert rule["isPaused"] is True and rule["condition"]=="C",rule
+                  assert alert_rules.preview(manager)["rules"][0]["exists"]
+                  try: alert_rules.create(manager,{"key":proposal["key"],"fingerprint":proposal["fingerprint"],"confirm":True})
+                  except ValueError: pass
+                  else: raise AssertionError("Existing rule overwritten")
               native=[p for p in saved["panels"] if p["type"]=="alertlist"]
               assert len(native)==1 and native[0]["options"]["stateFilter"]["noData"],native
               from aio import dashboard_home as home

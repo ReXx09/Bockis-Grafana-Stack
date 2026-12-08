@@ -24,12 +24,12 @@ LEGACY = {
 }
 SECURITY = {"bocki-security-v541", "bocki-security-geo-v541"}
 
-def _api(config, path, method="GET", body=None, accepted=(200,)):
+def _api(config, path, method="GET", body=None, accepted=(200,), extra_headers=None):
     token = os.getenv("AIO_ADAPTIVE_GRAFANA_TOKEN")
     credentials = f'{config.get("grafana_admin_user", "admin")}:{config.get("grafana_admin_password", "")}'
     auth = "Bearer " + token if token else "Basic " + base64.b64encode(credentials.encode()).decode()
     status, raw = request("grafana", 3000, "/grafana/api" + path, method=method,
-        headers={"Authorization": auth, "Content-Type": "application/json"},
+        headers={"Authorization": auth, "Content-Type": "application/json", **(extra_headers or {})},
         body=json.dumps(body).encode() if body is not None else None)
     if status not in accepted:
         raise ValueError(f"Grafana HTTP {status}")

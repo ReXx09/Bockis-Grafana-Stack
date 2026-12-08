@@ -209,3 +209,23 @@ async function loadLiveAlerts(){
 }
 $('alert-live-refresh').addEventListener('click',loadLiveAlerts);
 setInterval(()=>{if(!document.hidden&&$('monitoring-view').classList.contains('active'))loadLiveAlerts()},60000);
+
+async function loadRulePreview(){
+  $('rule-rows').replaceChildren();$('rule-status').textContent='Prüfe aktuelle Messfelder und Regelbestand …';
+  try{
+    const data=await api('/api/alert-rules/preview');
+    for(const rule of data.rules){
+      const tr=document.createElement('tr');cell(tr,rule.title+' · '+rule.field);
+      cell(tr,(rule.operator==='gt'?'> ':'< ')+rule.threshold+' '+rule.unit);
+      cell(tr,rule.pending);
+      const action=cell(tr,'','actions');
+      if(rule.exists)action.textContent='UID vorhanden – unverändert';
+      else action.append(button('Pausiert anlegen',()=>{
+        if(confirm(rule.title+' als pausierte Regel anlegen? Keine automatische Aktivierung. Grenzwert, Daten und Routing in Grafana prüfen.'))run('Regel anlegen …',async()=>{try{await api('/api/alert-rules/create',{key:rule.key,fingerprint:rule.fingerprint,confirm:true});note('Pausierte Regel bestätigt.')}finally{await loadRulePreview()}})
+      }));
+      $('rule-rows').append(tr)
+    }
+    $('rule-status').textContent=data.rules.length?data.rules.length+' passende Vorschläge · keine automatische Aktivierung':'Keine passenden aktuellen Messfelder erkannt.';
+  }catch(e){$('rule-status').textContent=e.message;throw e}
+}
+$('rule-preview').addEventListener('click',()=>run('Alarmvorschläge prüfen …',loadRulePreview));
