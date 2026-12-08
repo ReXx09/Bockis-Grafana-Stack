@@ -62,7 +62,7 @@ class ManagerTests(unittest.TestCase):
 
         def image_id(self, image):
             self.calls.append(("image_id", image))
-            return "sha256:new"
+            return image if image.startswith("sha256:") else "sha256:new"
 
         def logs(self, name, tail=200):
             self.calls.append(("logs", name, tail))

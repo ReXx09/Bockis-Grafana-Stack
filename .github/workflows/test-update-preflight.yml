@@ -1,0 +1,48 @@
+name: Test isolated Docker update preflight
+on:
+  pull_request:
+    paths:
+      - 'aio/**'
+      - '.github/workflows/test-update-preflight.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: python -m unittest discover -s aio -t . -q
+      - name: Test preflight on ephemeral hosted runner (no production access)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Deliberately use a disposable baseline image to exercise differing IDs.
+          docker pull alpine:3.21
+          id=$(docker create --name bocki-aio-alloy alpine:3.21 sleep 600)
+          trap 'docker rm -f "$id" >/dev/null' EXIT
+          docker start "$id" >/dev/null
+          export BASELINE_ID="$id"
+          export BASELINE_IMAGE="$(docker inspect --format '{{.Image}}' "$id")"
+          export REPORT_DIR="$(mktemp -d)"
+          python -m aio.update_worker --service alloy --directory "$REPORT_DIR"
+          python - <<'PY'
+          import os, json
+          from pathlib import Path
+          from aio.docker_api import DockerClient
+          report = json.loads((Path(os.environ['REPORT_DIR'])/'alloy.json').read_text())
+          assert report['status'] == 'image-pulled'
+          assert report['container_id'] == os.environ['BASELINE_ID']
+          assert report['previous_image_id'] == os.environ['BASELINE_IMAGE']
+          assert report['previous_image_available'] and report['update_available']
+          assert not report['replacement_allowed']
+          actual = DockerClient().inspect('bocki-aio-alloy')
+          assert actual['Id'] == os.environ['BASELINE_ID']
+          assert actual['Image'] == os.environ['BASELINE_IMAGE']
+          assert actual['State']['Running']
+          PY

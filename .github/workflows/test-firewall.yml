@@ -1,0 +1,68 @@
+name: Firewall LogQL and Alloy integration
+on:
+  pull_request:
+    paths:
+      - 'aio/**'
+      - 'docker/**'
+      - '.github/workflows/test-firewall.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firewall:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Unit tests
+        run: python -m unittest discover -s aio -t . -q
+      - name: Syslog to Loki, then query-time aggregation
+        shell: bash
+        run: |
+          set -euo pipefail
+          network=bocki-firewall-test
+          docker network create "$network"
+          trap 'status=$?; if [ "$status" -ne 0 ]; then docker logs bocki-test-alloy || true; docker logs bocki-test-loki || true; fi; docker rm -f bocki-test-alloy bocki-test-loki >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true' EXIT
+          docker run -d --name bocki-test-loki --network "$network" --network-alias loki --user 0:0 -p 127.0.0.1:3100:3100 -v "$PWD/docker/unraid/logging/loki-config.yml:/etc/loki/config.yml:ro" grafana/loki:3.4.2 -config.file=/etc/loki/config.yml
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:3100/ready; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:3100/ready
+          docker run -d --name bocki-test-alloy --network "$network" -p 127.0.0.1:5514:5514/udp -p 127.0.0.1:12345:12345 -e LOKI_URL=http://loki:3100/loki/api/v1/push -v "$PWD/docker/unraid/logging/alloy-config.alloy:/etc/alloy/config.alloy:ro" grafana/alloy:v1.7.5 run --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+          for i in {1..60}; do if curl -fsS http://127.0.0.1:12345/-/ready; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:12345/-/ready
+          python - <<'PY'
+          import json, socket, time
+          from datetime import datetime
+          from urllib.parse import urlencode
+          from urllib.request import urlopen
+          from aio.test_security_v541 import IP4, IP6, ICMP
+          from aio.dashboards import security
+          from aio.network_security import summarize, SELECTOR
+          sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+          stamp=datetime.now().strftime('%b %d %H:%M:%S')
+          for line in (IP4,IP6,ICMP):
+              sock.sendto(f'<134>{stamp} firewall filterlog: {line}'.encode(),('127.0.0.1',5514))
+          sock.close()
+          def query(path,args):
+              with urlopen('http://127.0.0.1:3100/loki/api/v1/'+path+'?'+urlencode(args),timeout=10) as r:
+                  return json.load(r)
+          for _ in range(60):
+              end=int(time.time())+1; start=end-3600
+              raw=query('query_range',dict(query=SELECTOR,start=start*10**9,end=end*10**9,limit=1000))
+              report=summarize(raw,start,end)
+              if report['parsed']==3:break
+              time.sleep(1)
+          assert report['parsed']==3,report
+          assert report['counts']['blocked_ports']==[{'name':'udp/443','count':1}]
+          expected={'Firewall · erlaubt':1,'Firewall · blockiert':2,'IP-Versionen':2,'Blockierungen · Quell-IP':1,'Blockierungen · Zielport (TCP/UDP)':1}
+          for panel in security.dashboard()['panels']:
+              if panel['title'] not in expected:continue
+              expr=panel['targets'][0]['expr'].replace('$__range','1h')
+              vector=query('query',dict(query=expr))['data']['result']
+              total=sum(float(x['value'][1]) for x in vector)
+              if panel['title']=='IP-Versionen':assert len(vector)==2,vector
+              elif panel['title']=='Blockierungen · Quell-IP':assert len(vector)==1 and total==2,vector
+              else:assert total==expected[panel['title']],(expr,vector)
+          PY

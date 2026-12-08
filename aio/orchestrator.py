@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+from .security_center import token_for
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from .dashboards.overview import dashboard as overview_dashboard
 from .dashboards.raspberry import dashboard as raspberry_dashboard
 from .dashboards.unraid import dashboard as unraid_dashboard
 from .services import SERVICE_DEFINITIONS
+from .dashboards.v3 import dashboard_files as v3_dashboard_files
 
 NETWORK_NAME = "bocki-monitoring"
 
@@ -95,13 +98,22 @@ class StackOrchestrator:
             "bocki-unraid-v2.json": unraid_dashboard(config["bucket"]),
             "bocki-raspberry-v1.json": raspberry_dashboard(config["bucket"]),
             "bocki-opnsense-v2.json": opnsense_dashboard(config["bucket"]),
+            **v3_dashboard_files(bool(config.get("uptime_kuma_url"))),
         }
         for name, content in files.items():
             for directory in (self.generated_dir, self.host_generated_dir):
                 target = directory / name
                 if name.endswith(".json") and target.exists():
                     continue
-                target.write_text(content, encoding="utf-8")
+                if name in {"telegraf.conf", "grafana-datasource.yml"}:
+                    # Preserve inode for existing bind mounts; no symlink traversal.
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as file:
+                        os.fchmod(file.fileno(), 0o600)
+                        file.truncate(0)
+                        file.write(content)
+                else:
+                    target.write_text(content, encoding="utf-8")
 
     def install(self, config: dict[str, Any]) -> list[str]:
         self.provision_files(config)
@@ -133,9 +145,9 @@ class StackOrchestrator:
         recreated = []
         for service, definition in SERVICE_DEFINITIONS.items():
             name = f"bocki-aio-{service}"
+            self.docker.pull(definition["image"])
             if self.docker.container_exists(name):
                 self.docker.remove(name)
-            self.docker.pull(definition["image"])
             self.docker.create_container(name, self.container_spec(service, config))
             self.docker.start(name)
             recreated.append(service)
@@ -172,6 +184,8 @@ class StackOrchestrator:
                 f"{self.host_generated_dir / 'bocki-raspberry-v1.json'}:/var/lib/grafana/dashboards/bocki-raspberry-v1.json:ro",
                 f"{self.host_generated_dir / 'bocki-opnsense-v2.json'}:/var/lib/grafana/dashboards/bocki-opnsense-v2.json:ro",
             ]
+            binds += [f"{self.host_generated_dir / filename}:/var/lib/grafana/dashboards/{filename}:ro"
+                      for filename in v3_dashboard_files()]
             public_host = str(config.get("public_host", "")).strip()
             root_url = f"http://{public_host}:8800/grafana/" if public_host else "%(protocol)s://%(domain)s/grafana/"
             environment += [
@@ -190,14 +204,16 @@ class StackOrchestrator:
                 "/sys:/sys:ro",
                 "/dev:/dev:ro",
             ]
-            environment += [f"INFLUX_TOKEN={config['influx_admin_token']}", f"INFLUX_ORG={config['organization']}", f"INFLUX_BUCKET={config['bucket']}"]
+            environment += [f"INFLUX_TOKEN={token_for(config, 'telegraf')}", f"INFLUX_ORG={config['organization']}", f"INFLUX_BUCKET={config['bucket']}"]
         elif service == "loki":
             binds += [f"{host / 'loki'}:/loki", f"{self.host_generated_dir / 'loki-config.yml'}:/etc/loki/config.yml:ro"]
-            add_port(ports, exposed, 3100, config.get("loki_port", 3100), "tcp")
+            if os.getenv("AIO_INTERNAL_LOG_PORTS") != "1":
+                add_port(ports, exposed, 3100, config.get("loki_port", 3100), "tcp")
         elif service == "alloy":
             binds += [f"{self.host_generated_dir / 'alloy-config.alloy'}:/etc/alloy/config.alloy:ro"]
             add_port(ports, exposed, 5514, config.get("syslog_port", 5514), "udp")
-            add_port(ports, exposed, 12345, config.get("alloy_port", 12345), "tcp")
+            if os.getenv("AIO_INTERNAL_LOG_PORTS") != "1":
+                add_port(ports, exposed, 12345, config.get("alloy_port", 12345), "tcp")
 
         labels = {
             "net.unraid.docker.managed": "dockerman",
@@ -251,7 +267,7 @@ def telegraf_config(config: dict[str, Any]) -> str:
 
 [[outputs.influxdb_v2]]
     urls = ["http://influxdb:8086"]
-    token = "{config["influx_admin_token"]}"
+    token = {json.dumps(token_for(config, "telegraf"), ensure_ascii=False)}
     organization = "{config["organization"]}"
     bucket = "{config["bucket"]}"
 
@@ -284,6 +300,13 @@ def telegraf_config(config: dict[str, Any]) -> str:
 # Optional: USV-Metriken (benoetigt einen laufenden apcupsd auf dem Unraid-Host)
 # [[inputs.apcupsd]]
 #   servers = ["tcp://127.0.0.1:3551"]
+#   # In Docker: 127.0.0.1 ist der Container; Host-IP bei Bedarf einsetzen.
+
+# Alternative: NUT / Network UPS Tools (nur bei vorhandener USV aktivieren)
+# [[inputs.upsd]]
+#   server = "192.168.1.10" # Beispiel; durch erreichbaren NUT-Host ersetzen
+#   port = 3493
+#   force_float = true
 
 # Optional: Mainboard-/CPU-Sensoren (benoetigt lm-sensors auf dem Host und Zugriff auf /sys)
 # [[inputs.sensors]]
@@ -294,7 +317,7 @@ def grafana_datasource(config: dict[str, Any]) -> str:
     payload = {
         "apiVersion": 1,
         "datasources": [
-            {"uid": "InfluxDB", "name": "InfluxDB", "type": "influxdb", "access": "proxy", "url": "http://influxdb:8086", "database": config["bucket"], "jsonData": {"version": "Flux", "organization": config["organization"], "defaultBucket": config["bucket"], "tlsSkipVerify": True}, "secureJsonData": {"token": config["influx_admin_token"]}, "isDefault": True},
+            {"uid": "InfluxDB", "name": "InfluxDB", "type": "influxdb", "access": "proxy", "url": "http://influxdb:8086", "database": config["bucket"], "jsonData": {"version": "Flux", "organization": config["organization"], "defaultBucket": config["bucket"], "tlsSkipVerify": True}, "secureJsonData": {"token": token_for(config, "grafana")}, "isDefault": True},
             {"uid": "Loki", "name": "Loki", "type": "loki", "access": "proxy", "url": "http://loki:3100"},
         ],
     }
@@ -305,4 +328,5 @@ GRAFANA_DASHBOARDS = """apiVersion: 1\nproviders:\n  - name: Bocki\n    type: fi
 
 LOKI_CONFIG = """auth_enabled: false\nserver:\n  http_listen_port: 3100\ncommon:\n  path_prefix: /loki\n  storage:\n    filesystem:\n      chunks_directory: /loki/chunks\n      rules_directory: /loki/rules\n  replication_factor: 1\n  ring:\n    kvstore:\n      store: inmemory\nschema_config:\n  configs:\n    - from: 2024-01-01\n      store: tsdb\n      object_store: filesystem\n      schema: v13\n      index:\n        prefix: index_\n        period: 24h\nlimits_config:\n  retention_period: 168h\ncompactor:\n  working_directory: /loki/compactor\n  retention_enabled: true\n  delete_request_store: filesystem\n"""
 
-ALLOY_CONFIG = """logging {\n  level = "info"\n}\n\nloki.source.syslog "opnsense" {\n  listener {\n    address = "0.0.0.0:5514"\n    protocol = "udp"\n    syslog_format = "rfc3164"\n    labels = { source = "opnsense", service = "filterlog" }\n  }\n  forward_to = [loki.process.filterlog.receiver]\n}\n\nloki.process "filterlog" {\n  stage.regex {\n    expression = "filterlog: [^,]*,[^,]*,[^,]*,[^,]*,(?P<interface>[^,]*),[^,]*,(?P<action>[^,]*),(?P<direction>[^,]*),[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,[^,]*,(?P<protocol>[^,]*),[^,]*,(?P<source_ip>[^,]*),(?P<destination_ip>[^,]*),(?P<source_port>[^,]*),(?P<destination_port>[^,]*)"\n  }\n  stage.labels {\n    values = { action = "action", direction = "direction", interface = "interface", protocol = "protocol" }\n  }\n  stage.structured_metadata {\n    values = { source_ip = "source_ip", destination_ip = "destination_ip", source_port = "source_port", destination_port = "destination_port" }\n  }\n  forward_to = [loki.write.local.receiver]\n}\n\nloki.write "local" {\n  endpoint {\n    url = "http://loki:3100/loki/api/v1/push"\n  }\n}\n"""
+from .alloy_firewall import config as firewall_alloy_config
+ALLOY_CONFIG = firewall_alloy_config()
