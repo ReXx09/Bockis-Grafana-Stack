@@ -56,6 +56,6 @@ def overview(manager):
     with ThreadPoolExecutor(max_workers=5) as pool:
         checks = list(pool.map(lambda name: check_service(name, state['services'][name], config, state['docker_error']), SERVICE_DEFINITIONS))
     adaptive = manager.adaptive.snapshot()
-    return {'version': os.getenv('AIO_VERSION','0.5.6-preview'), 'checked_at': int(time.time()), 'configured': state['configured'], 'docker_available': not bool(state['docker_error']),
+    return {'version': os.getenv('AIO_VERSION','0.5.6.1-preview'), 'checked_at': int(time.time()), 'configured': state['configured'], 'docker_available': not bool(state['docker_error']),
             'services': {name: {**state['services'][name], **check} for name,check in zip(SERVICE_DEFINITIONS, checks)},
             'adaptive': {'enabled': adaptive['enabled'], 'published': adaptive['published'], 'visible': sum(m['visible'] for m in adaptive['modules']), 'total': len(adaptive['modules'])}}

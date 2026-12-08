@@ -5,6 +5,7 @@ import json
 import secrets
 import threading
 from .adaptive import atomic_json
+from .runtime_log import LOG, job_kind
 
 
 def now():
@@ -27,6 +28,7 @@ class Jobs:
                     changed = True
             if changed:
                 self._save()
+                LOG.warning('Interrupted maintenance jobs detected; no automatic retry')
 
     def _save(self):
         atomic_json(self.path, self.records)
@@ -59,9 +61,12 @@ class Jobs:
     def _run(self, record, work, operation_lock):
         try:
             self._change(record, status='running', stage='Wird ausgeführt')
+            LOG.info('Job %s started', job_kind(record['kind']))
             result = work(lambda stage: self._change(record, stage=stage))
             self._change(record, status='succeeded', stage='Abgeschlossen', result=result, finished=now())
+            LOG.info('Job %s succeeded', job_kind(record['kind']))
         except Exception as exc:
+            LOG.warning('Job %s failed; see job history', job_kind(record['kind']))
             # Never persist raw exceptions: Docker responses can contain secrets.
             self._change(record, status='failed', stage='Aktion fehlgeschlagen: '+type(exc).__name__, finished=now())
         finally:
