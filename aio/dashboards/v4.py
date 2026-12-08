@@ -137,7 +137,7 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None):
     variables = [v3.host_variable()]
     if selected('firewall',modes,seen):
         variables += [v for v in v3.dashboard('opnsense')['templating']['list'] if v['name']=='action']
-    return {'uid':UID,'title':'Bocki V4 · Adaptive Homelab','tags':['bocki','bocki-v4',MANAGED_TAG],
+    return {'uid':UID,'title':'Bocki · Homelab – Übersicht','tags':['bocki','bocki-v4',MANAGED_TAG],
             'description':'AIO-verwaltete Übersicht. Module werden stackweit erkannt; der Hostfilter betrifft nur Influx-Metriken. Eigene Anpassungen bitte in einer Kopie speichern.',
             'editable':False,'schemaVersion':39,'timezone':'browser','refresh':'1m',
             'time':{'from':'now-6h','to':'now'},'templating':{'list':variables},'panels':panels}

@@ -19,6 +19,7 @@ from .doctor import diagnose, latest as latest_doctor
 from .webui import asset
 from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
+from .dashboard_catalog import catalog as dashboard_catalog, archive as archive_dashboard
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -584,6 +585,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             self._send(HTTPStatus.OK, self.manager.state())
             return
+        if self.path == "/api/dashboard-catalog":
+            try:
+                self._send(HTTPStatus.OK, dashboard_catalog(dict(self.manager.config)))
+            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                self._send(HTTPStatus.BAD_GATEWAY, {"error": "Grafana-Dashboardliste nicht prüfbar"})
+            return
         if self.path == "/api/dashboard/v4":
             self._send(HTTPStatus.OK, self.manager.adaptive.snapshot())
             return
@@ -665,6 +672,14 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("JSON-Objekt erwartet")
+            if self.path == "/api/dashboard-catalog/archive":
+                try:
+                    result = archive_dashboard(dict(self.manager.config), self.manager.data_dir, payload)
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                    self._send(HTTPStatus.BAD_REQUEST, {"error": "Archivierung nicht bestätigt; Liste neu laden und Sicherungen prüfen."})
+                    return
+                self._send(HTTPStatus.OK, result)
+                return
             if self.path == "/api/energy-settings":
                 self._send(HTTPStatus.OK, self.manager.energy.configure(payload))
                 return

@@ -8,7 +8,7 @@ function button(text,action){const el=document.createElement('button');el.type='
 function note(message){$('notice').textContent=message;$('progress').textContent=message;const log=$('live-log');if(log.textContent==='Noch keine Aktionen.')log.textContent='';log.textContent=(log.textContent+`[${new Date().toLocaleTimeString('de-DE')}] ${message}\n`).split('\n').slice(-200).join('\n')}
 let busy=false;let configured=false;let filled=false;let checking=false;
 async function run(message,fn){if(busy)return;busy=true;note(message);try{await fn()}catch(err){note('Fehler: '+err.message)}finally{busy=false}}
-function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view')loadPlus(true).catch(e=>note(e.message));if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
+function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view')run('Dashboards prüfen …',loadCatalog);if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view')loadPlus(true).catch(e=>note(e.message));if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
 for(const el of document.querySelectorAll('[data-view],[data-go]'))el.addEventListener('click',()=>view(el.dataset.view||el.dataset.go));
 function theme(value){document.documentElement.dataset.theme=value;$('theme').textContent=value==='light'?'Dark Mode':'Light Mode';try{localStorage.setItem('bocki-theme',value)}catch{}}
 try{theme(localStorage.getItem('bocki-theme')==='light'?'light':'dark')}catch{theme('dark')}
@@ -100,3 +100,19 @@ async function loadHardening(){
  }catch(e){$('hardening-status').textContent='Prüfung nicht möglich: '+e.message}finally{b.disabled=false}}
 async function loadAudit(){try{const r=await api('/api/audit');$('audit-status').textContent=r.available?'Protokoll verfügbar':'Protokoll beschädigt oder nicht beschreibbar – keine weiteren Einträge';$('audit-rows').replaceChildren();for(const item of r.events){const tr=document.createElement('tr');cell(tr,new Date(item.time*1000).toLocaleString('de-DE'));cell(tr,item.action);cell(tr,item.status);$('audit-rows').append(tr)}}catch(e){$('audit-status').textContent='Protokoll nicht verfügbar: '+e.message}}
 $('hardening-refresh').addEventListener('click',loadHardening);$('audit-refresh').addEventListener('click',loadAudit);
+
+async function loadCatalog(){
+  const rows=$('catalog-rows');rows.replaceChildren();$('catalog-status').textContent='Prüfung läuft …';
+  try {
+    const data=await api('/api/dashboard-catalog');
+    for(const d of data.dashboards){
+      const tr=document.createElement('tr');const td=cell(tr,d.title);const uid=document.createElement('small');uid.className='device-hint';uid.textContent=d.uid;td.append(uid);
+      cell(tr,d.folder||'Hauptordner');cell(tr,d.category);
+      const action=cell(tr,'','actions');
+      if(d.can_archive)action.append(button('Archivieren',()=>{if(confirm('Dashboard '+d.title+' in den Archivordner verschieben? UID und Panels bleiben erhalten. JSON-Vorsicherung wird erstellt.'))run('Archivierung …',async()=>{try{const result=await api('/api/dashboard-catalog/archive',{uid:d.uid,version:d.version,confirm:true});note('Archiviert · Sicherung '+result.backup)}finally{await loadCatalog()}})}));
+      rows.append(tr);
+    }
+    $('catalog-status').textContent=data.dashboards.length+' Dashboards geprüft'+(data.limit_reached?' · Suchlimit erreicht, Liste möglicherweise unvollständig':'');
+  }catch(e){$('catalog-status').textContent='Prüfung nicht möglich: '+e.message;throw e}
+}
+$('catalog-refresh').addEventListener('click',()=>run('Dashboards prüfen …',loadCatalog));
