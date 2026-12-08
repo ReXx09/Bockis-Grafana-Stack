@@ -86,6 +86,13 @@ jobs:
                   adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields,layout="compact"))
                   saved=c._get(cfg,v4.UID)["dashboard"]
                   assert any(p.get("collapsed") and p.get("panels") for p in saved["panels"]),saved
+              from aio import alert_center
+              with patch.object(alert_center,"_api",c._api):
+                  status=alert_center.live(dict(cfg,configured=True))
+                  assert status["status"]=="observed",status
+                  assert status["counts"]["rules"]==0,status
+              native=[p for p in saved["panels"] if p["type"]=="alertlist"]
+              assert len(native)==1 and native[0]["options"]["stateFilter"]["noData"],native
               from aio import dashboard_home as home
               _, prefs=c._api(cfg,"/org/preferences")
               result=home.set_home(cfg,Path(tmp),{"confirm":True,"expected_uid":prefs.get("homeDashboardUID","")})
