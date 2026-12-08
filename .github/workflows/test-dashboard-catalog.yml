@@ -54,4 +54,18 @@ jobs:
               assert c._get(cfg,"bocki-all-in-one")["meta"]["folderUid"]==c.ARCHIVE_UID
               assert c._get(cfg,"my-own")["dashboard"]["title"]=="Custom"
               assert c._get(cfg,"bocki-opnsense-v2")["meta"]["provisioned"]
+              from aio.dashboards import v4, host, security
+              from aio import adaptive
+              fields=set().union(*map(set,v4.FIELDS.values()))
+              with patch.object(adaptive,"request",local):
+                  adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields))
+                  saved=c._get(cfg,v4.UID)["dashboard"]
+                  assert saved["title"]=="Bocki · Homelab – Übersicht",saved["title"]
+                  assert saved["panels"][1]["gridPos"]["h"]==4,saved["panels"][1]
+                  adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields))
+                  assert c._get(cfg,v4.UID)["dashboard"]["uid"]==v4.UID
+              for geo in (False,True):
+                  model=security.dashboard(geo)
+                  c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":model,"overwrite":False})
+                  assert c._get(cfg,model["uid"])["dashboard"]["uid"]==model["uid"]
           PY

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import zlib
-from . import v3, security
+from . import v3, security, presentation
 
 UID = 'bocki-adaptive-v4'
 MANAGED_TAG = 'bocki-v4-managed'
@@ -104,7 +104,8 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None):
     sections = [('System · Status',v3.status()), ('System · Verlauf',v3.trends())]
     if errors:
         sections.insert(0, ('Datenerfassung', [text_panel('Erkennung eingeschränkt', '**Datenquelle nicht prüfbar.** Bereits bekannte Module bleiben erhalten. Details im AIO-Manager.')]))
-    for module, label in LABELS.items():
+    for module in ('ups','smart','storage','temperature','docker','network','firewall','kuma'):
+        label = LABELS[module]
         if not selected(module,modes,seen):
             continue
         status = module_status(module,seen,fresh,errors)
@@ -113,20 +114,8 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None):
             panels.insert(0,text_panel('Modulstatus', '**'+status+'**. Das Modul bleibt sichtbar.'))
         if not panels:
             panels = [text_panel('Modulstatus','Keine unterstützten Felder erkannt.')]
-        # Pack adjacent small panels; stretch the last panel of an incomplete line.
-        line, used = [], 0
-        for p in panels:
-            w = p['gridPos']['w']
-            if used+w > 24:
-                line[-1]['gridPos']['w'] += 24-used
-                line,used = [],0
-            line.append(p); used+=w
-            if used==24:
-                line,used=[],0
-        if line:
-            line[-1]['gridPos']['w'] += 24-used
         sections.append((label,panels))
-    panels = v3.row_layout(sections)
+    panels = presentation.modern_layout(sections)
     # Stable IDs across module insertion/removal (also retain identity of stat panels).
     section = ''
     for p in panels:
@@ -135,9 +124,8 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None):
         p['id'] = zlib.crc32((section+'|'+p['type']+'|'+p['title']).encode()) & 0x7fffffff or 1
     assert len({p['id'] for p in panels}) == len(panels)
     variables = [v3.host_variable()]
-    if selected('firewall',modes,seen):
-        variables += [v for v in v3.dashboard('opnsense')['templating']['list'] if v['name']=='action']
     return {'uid':UID,'title':'Bocki · Homelab – Übersicht','tags':['bocki','bocki-v4',MANAGED_TAG],
             'description':'AIO-verwaltete Übersicht. Module werden stackweit erkannt; der Hostfilter betrifft nur Influx-Metriken. Eigene Anpassungen bitte in einer Kopie speichern.',
-            'editable':False,'schemaVersion':39,'timezone':'browser','refresh':'1m',
+            'editable':False,'schemaVersion':39,'timezone':'browser','refresh':'1m','graphTooltip':1,
+            'links':presentation.links(hosts=True,security=selected('firewall',modes,seen)),
             'time':{'from':'now-6h','to':'now'},'templating':{'list':variables},'panels':panels}

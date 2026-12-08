@@ -1,6 +1,6 @@
 """Opt-in security dashboard and query-time firewall summary for adaptive V4."""
 import re
-from . import v3
+from . import v3, presentation
 from ..firewall_patterns import COMMON, ADDRESSES, PORTS
 SELECTOR = '{source="opnsense",service="filterlog"}'
 
@@ -50,4 +50,4 @@ def dashboard(geoip=False):
             maps.append(p)
             maps.append(v3.panel(title+' · Anzahl',metric(q+f' | action="{action}"','geoip_country_code',top=10),kind='bargauge',width=12,height=7,label='${__field.labels.geoip_country_code}',datasource=v3.LOKI,instant=True))
         sections.insert(1,('GeoIP · optionale Länderkarte',[maps[0],maps[2],maps[1],maps[3]]))
-    return {'uid':'bocki-security-geo-v541' if geoip else 'bocki-security-v541','title':'Bocki · Network & Security'+(' · GeoIP Preview' if geoip else ''),'tags':['bocki','security','v541'],'description':'PF-CSV aus Loki, IPv4/IPv6. Ereignisse, keine Verbindungszählung. GeoIP nur mit optionalem Alloy-Setup.','timezone':'browser','schemaVersion':39,'version':1,'editable':True,'refresh':'1m','time':{'from':'now-1h','to':'now'},'templating':{'list':[{'name':'action','type':'custom','label':'Logfilter','query':'pass,block,reject,match,nat,rdr','multi':True,'includeAll':True,'allValue':'pass|block|reject|match|nat|rdr','current':{'text':'All','value':'$__all'},'options':[]}]},'panels':v3.row_layout(sections)}
+    return {'uid':'bocki-security-geo-v541' if geoip else 'bocki-security-v541','title':'Bocki · Network & Security'+(' · GeoIP Preview' if geoip else ''),'tags':['bocki','security','v541'],'description':'PF-CSV aus Loki, IPv4/IPv6. Ereignisse, keine Verbindungszählung. GeoIP nur mit optionalem Alloy-Setup.','timezone':'browser','schemaVersion':39,'version':1,'editable':True,'refresh':'1m','time':{'from':'now-1h','to':'now'},'templating':{'list':[{'name':'action','type':'custom','label':'Logfilter','query':'pass,block,reject,match,nat,rdr','multi':True,'includeAll':True,'allValue':'pass|block|reject|match|nat|rdr','current':{'text':'All','value':'$__all'},'options':[]}]},'graphTooltip':1,'links':presentation.links(overview=True,hosts=True),'panels':presentation.modern_layout(sections)}
