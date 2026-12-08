@@ -87,7 +87,7 @@
           "fields": "",
           "values": false
         },
-        "orientation": "horizontal",
+        "orientation": "auto",
         "textMode": "auto",
         "colorMode": "value",
         "graphMode": "none",
@@ -95,8 +95,8 @@
         "wideLayout": true
       },
       "gridPos": {
-        "w": 6,
-        "h": 5,
+        "w": 12,
+        "h": 4,
         "x": 0,
         "y": 1
       },
@@ -143,7 +143,7 @@
           "fields": "",
           "values": false
         },
-        "orientation": "horizontal",
+        "orientation": "auto",
         "textMode": "auto",
         "colorMode": "value",
         "graphMode": "none",
@@ -151,9 +151,9 @@
         "wideLayout": true
       },
       "gridPos": {
-        "w": 6,
-        "h": 5,
-        "x": 6,
+        "w": 12,
+        "h": 4,
+        "x": 12,
         "y": 1
       },
       "maxDataPoints": 600,
@@ -189,25 +189,25 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 9,
             "showPoints": "never",
             "spanNulls": false,
             "axisPlacement": "auto",
             "scaleDistribution": {
               "type": "linear"
             }
+          },
+          "color": {
+            "mode": "palette-classic"
           }
         },
         "overrides": []
       },
       "options": {
         "legend": {
-          "displayMode": "table",
+          "displayMode": "list",
           "placement": "bottom",
-          "calcs": [
-            "lastNotNull",
-            "max"
-          ]
+          "calcs": []
         },
         "tooltip": {
           "mode": "multi",
@@ -215,10 +215,10 @@
         }
       },
       "gridPos": {
-        "w": 12,
-        "h": 5,
-        "x": 12,
-        "y": 1
+        "w": 24,
+        "h": 7,
+        "x": 0,
+        "y": 5
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -231,7 +231,7 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 12,
         "w": 24,
         "h": 1
       },
@@ -317,7 +317,7 @@
         "w": 12,
         "h": 12,
         "x": 0,
-        "y": 7
+        "y": 13
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -414,7 +414,7 @@
         "w": 12,
         "h": 12,
         "x": 12,
-        "y": 7
+        "y": 13
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -469,14 +469,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 0,
-        "y": 19
+        "y": 25
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -520,14 +520,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 12,
-        "y": 19
+        "y": 25
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -540,7 +540,7 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 26,
+        "y": 32,
         "w": 24,
         "h": 1
       },
@@ -584,14 +584,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 0,
-        "y": 27
+        "y": 33
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -635,14 +635,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 12,
-        "y": 27
+        "y": 33
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -686,14 +686,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 0,
-        "y": 34
+        "y": 40
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -737,14 +737,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
         "w": 12,
         "h": 7,
         "x": 12,
-        "y": 34
+        "y": 40
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -788,14 +788,14 @@
         },
         "orientation": "horizontal",
         "textMode": "auto",
-        "displayMode": "gradient",
+        "displayMode": "basic",
         "showUnfilled": true
       },
       "gridPos": {
-        "w": 12,
+        "w": 24,
         "h": 7,
         "x": 0,
-        "y": 41
+        "y": 47
       },
       "maxDataPoints": 600,
       "interval": "30s",
@@ -830,7 +830,7 @@
       },
       "options": {
         "showTime": true,
-        "showLabels": true,
+        "showLabels": false,
         "wrapLogMessage": true,
         "sortOrder": "Descending",
         "enableLogDetails": true,
@@ -838,13 +838,36 @@
       },
       "gridPos": {
         "w": 24,
-        "h": 10,
+        "h": 9,
         "x": 0,
-        "y": 48
+        "y": 54
       },
       "maxDataPoints": 600,
       "interval": "30s",
       "id": 16
+    }
+  ],
+  "graphTooltip": 1,
+  "links": [
+    {
+      "title": "Homelab",
+      "type": "dashboards",
+      "tags": [
+        "bocki-v4-managed"
+      ],
+      "asDropdown": true,
+      "keepTime": true,
+      "includeVars": false
+    },
+    {
+      "title": "Geräte",
+      "type": "dashboards",
+      "tags": [
+        "bocki-v521-host-managed"
+      ],
+      "asDropdown": true,
+      "keepTime": true,
+      "includeVars": false
     }
   ]
 }

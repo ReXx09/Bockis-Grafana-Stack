@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import zlib
-from . import v3, v4, hardware
+from . import v3, v4, hardware, presentation
 
 HOSTNAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z')
 MANAGED = 'bocki-v521-host-managed'
@@ -57,15 +57,6 @@ def dashboard(scope, host, modes=None):
             continue
         if mod['state'] != 'recent':
             panels.insert(0,v4.text_panel('Modulstatus', {'partial':'Einzelne bekannte Messfelder sind veraltet.', 'stale':'Keine aktuellen Messwerte (15 min). Modul bleibt sichtbar.', 'unknown':'Datenquelle bzw. Inventar nicht prüfbar.'}.get(mod['state'],'Messstatus unbekannt.')))
-        line, used = [], 0
-        for p in panels:
-            w = p['gridPos']['w']
-            if used+w > 24:
-                line[-1]['gridPos']['w'] += 24-used
-                line,used = [],0
-            line.append(p); used+=w
-            if used==24: line,used=[],0
-        if line: line[-1]['gridPos']['w'] += 24-used
         sections.append((mod['label'],panels))
     known_modules = {m['key'] for m in host['modules']}
     for key,label in MODULE_LABELS.items():
@@ -73,7 +64,7 @@ def dashboard(scope, host, modes=None):
             sections.append((label, [v4.text_panel('Modulstatus', 'Modul manuell aktiviert. Noch keine passenden Messfelder erkannt; Datenerfassung prüfen.')]))
     if not sections:
         sections=[('Datenerfassung',[v4.text_panel('Keine unterstützten Felder','Noch keine unterstützten Host-Metriken erkannt.')])]
-    panels = v3.row_layout(sections)
+    panels = presentation.modern_layout(sections)
     section = ''
     for p in panels:
         if p['type']=='row': section=p['title']
@@ -96,5 +87,6 @@ def dashboard(scope, host, modes=None):
     ident=uid(scope,name)
     return {'uid':ident,'title':'Bocki · Host · '+name+' · '+ident[-6:], 'tags':['bocki', MANAGED, ident],
             'description':'AIO-verwaltetes Host-Dashboard. Fester Host- und Bucketfilter; Firewall-Logs nicht zugeordnet. Eigene Anpassungen in einer Kopie speichern.',
-            'editable':False,'schemaVersion':39,'timezone':'browser','refresh':'1m',
+            'editable':False,'schemaVersion':39,'timezone':'browser','refresh':'1m','graphTooltip':1,
+            'links':presentation.links(overview=True,hosts=True),
             'time':{'from':'now-6h','to':'now'},'templating':{'list':[]},'panels':panels}
