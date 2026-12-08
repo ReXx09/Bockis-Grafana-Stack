@@ -51,42 +51,7 @@ class StackOrchestrator:
             directory.chmod(0o777)
         custom_telegraf = self.host_data_dir / "telegraf.custom.conf"
         telegraf_content = custom_telegraf.read_text(encoding="utf-8") if custom_telegraf.exists() else telegraf_config(config)
-        legacy_dashboards = {
-            "opnsense-firewall-v1.json": "bocki-opnsense-firewall",
-            "bocki-all-in-one-v1.json": "bocki-all-in-one",
-        }
-        dashboard_directories = (
-            self.generated_dir,
-            self.host_generated_dir,
-            self.host_data_dir / "grafana" / "dashboards",
-        )
-        for directory in dashboard_directories:
-            for name, uid in legacy_dashboards.items():
-                target = directory / name
-                if not target.exists():
-                    continue
-                try:
-                    is_legacy = json.loads(target.read_text(encoding="utf-8")).get("uid") == uid
-                except (OSError, json.JSONDecodeError):
-                    is_legacy = False
-                if is_legacy:
-                    target.unlink()
-        for directory in dashboard_directories:
-            target = directory / "bocki-all-in-one-v2.json"
-            if not target.exists():
-                continue
-            try:
-                payload = json.loads(target.read_text(encoding="utf-8"))
-                row_titles = {
-                    panel.get("title")
-                    for panel in payload.get("panels", [])
-                    if panel.get("type") == "row"
-                }
-                is_old_overview = payload.get("uid") == "bocki-all-in-one-v2" and "Uebersicht" in row_titles
-            except (OSError, json.JSONDecodeError):
-                is_old_overview = False
-            if is_old_overview:
-                target.unlink()
+        # Never delete or replace existing dashboard files during provisioning.
         files = {
             "loki-config.yml": LOKI_CONFIG,
             "alloy-config.alloy": ALLOY_CONFIG,
@@ -324,7 +289,7 @@ def grafana_datasource(config: dict[str, Any]) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 
-GRAFANA_DASHBOARDS = """apiVersion: 1\nproviders:\n  - name: Bocki\n    type: file\n    folder: Bocki - Vorlagen\n    folderUid: bocki-templates\n    allowUiUpdates: true\n    disableDeletion: false\n    updateIntervalSeconds: 0\n    options:\n      path: /var/lib/grafana/dashboards\n"""
+GRAFANA_DASHBOARDS = """apiVersion: 1\nproviders:\n  - name: Bocki\n    type: file\n    folder: Bocki - Vorlagen\n    folderUid: bocki-templates\n    allowUiUpdates: true\n    disableDeletion: true\n    updateIntervalSeconds: 0\n    options:\n      path: /var/lib/grafana/dashboards\n"""
 
 LOKI_CONFIG = """auth_enabled: false\nserver:\n  http_listen_port: 3100\ncommon:\n  path_prefix: /loki\n  storage:\n    filesystem:\n      chunks_directory: /loki/chunks\n      rules_directory: /loki/rules\n  replication_factor: 1\n  ring:\n    kvstore:\n      store: inmemory\nschema_config:\n  configs:\n    - from: 2024-01-01\n      store: tsdb\n      object_store: filesystem\n      schema: v13\n      index:\n        prefix: index_\n        period: 24h\nlimits_config:\n  retention_period: 168h\ncompactor:\n  working_directory: /loki/compactor\n  retention_enabled: true\n  delete_request_store: filesystem\n"""
 

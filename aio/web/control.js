@@ -141,3 +141,12 @@ $('home-set').addEventListener('click',()=>{
   const expected=currentHome.uid;$('home-set').disabled=true;
   run('Startseite ändern …',async()=>{try{await api('/api/dashboard-home',{confirm:true,expected_uid:expected});note('Organisations-Startseite aktualisiert.')}finally{await loadHome()}});
 });
+
+$('migration-preview').addEventListener('click',()=>run('Provisionierung prüfen …',async()=>{
+  $('migration-mounts').replaceChildren();$('migration-status').textContent='Prüfung läuft …';
+  try{
+    const data=await api('/api/dashboard-migration');const c=data.counts;
+    $('migration-status').textContent=[c.active+' aktive Dashboards',c.archive_candidates+' archivierbar',c.provisioned_legacy+' dateibasierte Altbestände',c.archived+' archiviert',c.other+' weitere',data.limit_reached?'Suchlimit erreicht':'',data.provider_found?'Provider-Mount erkannt':'Standard-Provider-Mount nicht erkannt',data.message].filter(Boolean).join(' · ');
+    for(const mount of data.mounts){const tr=document.createElement('tr');cell(tr,mount.role);cell(tr,mount.source);cell(tr,mount.destination);cell(tr,mount.read_only?'Nur lesen':'Schreiben möglich / prüfen');$('migration-mounts').append(tr)}
+  }catch(e){$('migration-status').textContent='Prüfung nicht möglich: '+e.message;throw e}
+}));
