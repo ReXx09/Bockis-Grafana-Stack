@@ -21,7 +21,7 @@ from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
 from .dashboard_catalog import (catalog as dashboard_catalog, archive as archive_dashboard,
                                 archive_batch, validate_batch)
-from . import dashboard_home, dashboard_migration
+from . import dashboard_home, dashboard_migration, dashboard_folders
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -601,7 +601,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/dashboard-catalog":
             try:
-                self._send(HTTPStatus.OK, dashboard_catalog(dict(self.manager.config)))
+                config = dict(self.manager.config)
+                result = dashboard_catalog(config)
+                dashboard_folders.enrich(config, self.manager.data_dir, result['dashboards'])
+                self._send(HTTPStatus.OK, result)
             except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                 self._send(HTTPStatus.BAD_GATEWAY, {"error": "Grafana-Dashboardliste nicht prüfbar"})
             return
@@ -691,6 +694,15 @@ class Handler(BaseHTTPRequestHandler):
                     result = dashboard_home.set_home(dict(self.manager.config), self.manager.data_dir, payload)
                 except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
                     self._send(HTTPStatus.BAD_REQUEST, {"error": "Startseitenänderung nicht bestätigt. Hauptdashboard und Berechtigungen prüfen; Status neu laden."})
+                    return
+                self._send(HTTPStatus.OK, result)
+                return
+            if self.path in ("/api/dashboard-catalog/organize", "/api/dashboard-catalog/restore"):
+                action = dashboard_folders.organize if self.path.endswith("/organize") else dashboard_folders.restore
+                try:
+                    result = action(dict(self.manager.config), self.manager.data_dir, payload)
+                except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+                    self._send(HTTPStatus.BAD_REQUEST, {"error":"Verschiebung nicht bestätigt. Zielordner, Namenskonflikte, Version und Sicherung prüfen; Liste neu laden."})
                     return
                 self._send(HTTPStatus.OK, result)
                 return

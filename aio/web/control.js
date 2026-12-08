@@ -121,6 +121,17 @@ async function loadCatalog(){
       cell(tr,d.folder||'Hauptordner');cell(tr,d.category);
       const action=cell(tr,'','actions');
       if(d.can_archive)action.append(button('Archivieren',()=>{if(confirm('Dashboard '+d.title+' in den Archivordner verschieben? UID und Panels bleiben erhalten. JSON-Vorsicherung wird erstellt.'))run('Archivierung …',async()=>{try{const result=await api('/api/dashboard-catalog/archive',{uid:d.uid,version:d.version,confirm:true});note('Archiviert · Sicherung '+result.backup)}finally{await loadCatalog()}})}));
+      if(d.can_organize)action.append(button('Einsortieren',()=>{
+        if(confirm(d.title+' nach '+d.target_folder+' verschieben? Ordnerberechtigungen und Alarmverknüpfungen prüfen.'))run('Dashboard einsortieren …',async()=>{try{await api('/api/dashboard-catalog/organize',{uid:d.uid,version:d.version,confirm:true});note('Dashboard einsortiert.')}finally{await loadCatalog()}})
+      }));
+      if(d.restore_options&&d.restore_options.length){
+        const select=document.createElement('select');select.setAttribute('aria-label','Archivsicherung für '+d.uid);
+        for(const x of d.restore_options){const option=document.createElement('option');option.value=x.backup;option.textContent=x.title+' · '+(x.folder_uid||'Hauptordner')+' · '+x.backup;select.append(option)}
+        action.append(select,button('Aus Archiv zurückholen',()=>{
+          const x=d.restore_options.find(o=>o.backup===select.value);
+          if(x&&confirm('Zurückholen: '+x.title+' nach '+(x.folder_uid||'Hauptordner')+'? Aktuelle Panels bleiben erhalten. Berechtigungen prüfen.'))run('Archiv-Rückkehr …',async()=>{try{await api('/api/dashboard-catalog/restore',{uid:d.uid,version:d.version,backup:x.backup,confirm:true});note('Dashboard zurückgeholt.')}finally{await loadCatalog()}})
+        }));
+      }
       rows.append(tr);
     }
     filterCatalog();$('catalog-status').textContent=data.dashboards.length+' Dashboards geprüft'+(data.limit_reached?' · Suchlimit erreicht, Liste möglicherweise unvollständig':'');
