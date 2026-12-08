@@ -98,7 +98,9 @@ def panels_for(module, known):
     return [p for key,p in candidates if key in known]
 
 
-def dashboard(modes=None, seen=(), fresh=(), errors=None):
+def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
+    if layout not in ('expanded', 'compact'):
+        raise ValueError('Ungültiger Ansichtsmodus')
     modes, errors = modes or {}, errors or {}
     seen, fresh = set(seen), set(fresh)
     sections = [('System · Status',v3.status()), ('System · Verlauf',v3.trends())]
@@ -123,6 +125,8 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None):
             section = p['title']
         p['id'] = zlib.crc32((section+'|'+p['type']+'|'+p['title']).encode()) & 0x7fffffff or 1
     assert len({p['id'] for p in panels}) == len(panels)
+    if layout == 'compact':
+        panels = presentation.collapse_details(panels, {LABELS[k] for k in ('temperature','docker','network','kuma')})
     variables = [v3.host_variable()]
     return {'uid':UID,'title':'Bocki · Homelab – Übersicht','tags':['bocki','bocki-v4',MANAGED_TAG],
             'description':'AIO-verwaltete Übersicht. Module werden stackweit erkannt; der Hostfilter betrifft nur Influx-Metriken. Eigene Anpassungen bitte in einer Kopie speichern.',

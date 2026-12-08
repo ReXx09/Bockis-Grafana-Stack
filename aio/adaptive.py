@@ -112,11 +112,13 @@ class AdaptiveManager:
     def __init__(self,path:Path):
         self.path=path
         self.lock=threading.RLock()
-        self.state={'enabled':False,'modes':{},'seen':[],'fresh':[],'errors':{},'fingerprint':'','publish_error':''}
+        self.state={'enabled':False,'modes':{},'seen':[],'fresh':[],'errors':{},'fingerprint':'','publish_error':'','layout':'expanded'}
         try:
             loaded=json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(loaded,dict) or type(loaded.get('enabled')) is not bool or not isinstance(loaded.get('modes'),dict) or any(k not in v4.FIELDS or v not in ('auto','on','off') for k,v in loaded['modes'].items()) or any(not isinstance(loaded.get(k),list) or any(not isinstance(x,str) or x not in ALL_FIELDS for x in loaded[k]) for k in ('seen','fresh')) or not isinstance(loaded.get('errors'),dict) or not isinstance(loaded.get('fingerprint'),str) or not isinstance(loaded.get('publish_error'),str):
                 raise ValueError('Ungültige Registry')
+            if loaded.get('layout','expanded') not in ('expanded','compact'):
+                raise ValueError('Ungültige Layout-Einstellung')
             self.state.update(loaded)
         except FileNotFoundError:
             pass
@@ -133,7 +135,7 @@ class AdaptiveManager:
         with self.lock:
             s=self.state
             return {'enabled':s['enabled'],'errors':dict(s['errors']),'publish_error':s['publish_error'],
-                    'published':bool(s['fingerprint']), 'modules':[
+                    'published':bool(s['fingerprint']), 'layout':s['layout'], 'modules':[
                         {'key':k,'label':label,'mode':s['modes'].get(k,'auto'),
                          'visible':v4.selected(k,s['modes'],s['seen']),
                          'status':v4.module_status(k,s['seen'],s['fresh'],s['errors'])}
@@ -147,7 +149,10 @@ class AdaptiveManager:
             modes=payload.get('modes',self.state['modes'])
             if type(enabled) is not bool or not isinstance(modes,dict) or any(k not in v4.FIELDS or v not in ('auto','on','off') for k,v in modes.items()):
                 raise ValueError('Ungültige Modulkonfiguration')
-            self.state.update(enabled=enabled,modes=dict(modes))
+            layout=payload.get('layout',self.state['layout'])
+            if layout not in ('expanded','compact'):
+                raise ValueError('Ungültiger Ansichtsmodus')
+            self.state.update(enabled=enabled,modes=dict(modes),layout=layout)
             atomic_json(self.path,self.state)
             if enabled:
                 self.scan(config,force=True)
@@ -170,7 +175,7 @@ class AdaptiveManager:
             s.update(seen=sorted(seen),fresh=sorted(fresh),errors=errors)
             # Save discoveries before publishing, so a Grafana outage cannot erase them.
             atomic_json(self.path,s)
-            data=v4.dashboard(s['modes'],seen,fresh,errors)
+            data=v4.dashboard(s['modes'],seen,fresh,errors,layout=s['layout'])
             digest=hashlib.sha256(json.dumps(data,sort_keys=True).encode()).hexdigest()
             if force or digest!=s['fingerprint'] or s['publish_error']:
                 try:

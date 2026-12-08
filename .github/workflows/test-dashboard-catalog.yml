@@ -64,6 +64,15 @@ jobs:
                   assert saved["panels"][1]["gridPos"]["h"]==4,saved["panels"][1]
                   adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields))
                   assert c._get(cfg,v4.UID)["dashboard"]["uid"]==v4.UID
+                  adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields,layout="compact"))
+                  saved=c._get(cfg,v4.UID)["dashboard"]
+                  assert any(p.get("collapsed") and p.get("panels") for p in saved["panels"]),saved
+              from aio import dashboard_home as home
+              _, prefs=c._api(cfg,"/org/preferences")
+              result=home.set_home(cfg,Path(tmp),{"confirm":True,"expected_uid":prefs.get("homeDashboardUID","")})
+              assert result["is_homelab"],result
+              _, after=c._api(cfg,"/org/preferences")
+              assert after.get("theme")==prefs.get("theme"),after
               for geo in (False,True):
                   model=security.dashboard(geo)
                   c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":model,"overwrite":False})
