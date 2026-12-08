@@ -8,7 +8,7 @@ function button(text,action){const el=document.createElement('button');el.type='
 function note(message){$('notice').textContent=message;$('progress').textContent=message;const log=$('live-log');if(log.textContent==='Noch keine Aktionen.')log.textContent='';log.textContent=(log.textContent+`[${new Date().toLocaleTimeString('de-DE')}] ${message}\n`).split('\n').slice(-200).join('\n')}
 let busy=false;let configured=false;let filled=false;let checking=false;
 async function run(message,fn){if(busy)return;busy=true;note(message);try{await fn()}catch(err){note('Fehler: '+err.message)}finally{busy=false}}
-function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view')run('Dashboards prüfen …',loadCatalog);if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view')loadPlus(true).catch(e=>note(e.message));if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
+function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view'){run('Dashboards prüfen …',loadCatalog);loadHome();}if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view')loadPlus(true).catch(e=>note(e.message));if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
 for(const el of document.querySelectorAll('[data-view],[data-go]'))el.addEventListener('click',()=>view(el.dataset.view||el.dataset.go));
 function theme(value){document.documentElement.dataset.theme=value;$('theme').textContent=value==='light'?'Dark Mode':'Light Mode';try{localStorage.setItem('bocki-theme',value)}catch{}}
 try{theme(localStorage.getItem('bocki-theme')==='light'?'light':'dark')}catch{theme('dark')}
@@ -22,7 +22,7 @@ $('install').addEventListener('click',()=>{if(!configured){note('Bitte zuerst di
 $('telegraf-load').addEventListener('click',()=>run('Telegraf-Konfiguration laden …',async()=>{$('telegraf-config').value=(await api('/api/config/telegraf')).config;note('Telegraf-Konfiguration geladen.')}));
 $('telegraf-save').addEventListener('click',()=>{if(confirm('Telegraf-Konfiguration speichern und neu starten?'))run('Telegraf speichern …',async()=>{await api('/api/config/telegraf',{config:$('telegraf-config').value});note('Telegraf-Konfiguration gespeichert.')})});
 let adaptiveLoaded=false;
-async function loadAdaptive(save=false){const data=await api('/api/dashboard/v4',save?{enabled:$('adaptive-enabled').checked,modes:Object.fromEntries([...$('adaptive-modules').querySelectorAll('select')].map(e=>[e.dataset.module,e.value]))}:undefined);$('adaptive-enabled').checked=data.enabled;$('adaptive-modules').replaceChildren();for(const module of data.modules){const tr=document.createElement('tr');cell(tr,module.label);cell(tr,module.status);cell(tr,module.visible?'Sichtbar':'Ausgeblendet');const td=cell(tr,'');const select=document.createElement('select');select.dataset.module=module.key;select.setAttribute('aria-label',module.label+' Modus');for(const [value,label] of [['auto','Automatisch'],['on','An'],['off','Aus']]){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt)}select.value=module.mode;td.append(select);$('adaptive-modules').append(tr)}adaptiveLoaded=true;$('adaptive-save').disabled=false;$('adaptive-status').textContent=[data.enabled?'Automatik aktiv':'Automatik pausiert',data.published?'Dashboard veröffentlicht':'Noch nicht veröffentlicht',data.publish_error,...Object.keys(data.errors).map(k=>k+': Datenquelle nicht prüfbar')].filter(Boolean).join(' · ');note('Modulstatus geladen.');if(save)await refreshOverview()}
+async function loadAdaptive(save=false){const data=await api('/api/dashboard/v4',save?{enabled:$('adaptive-enabled').checked,layout:$('adaptive-layout').value,modes:Object.fromEntries([...$('adaptive-modules').querySelectorAll('select')].map(e=>[e.dataset.module,e.value]))}:undefined);$('adaptive-enabled').checked=data.enabled;$('adaptive-layout').value=data.layout||'expanded';$('adaptive-modules').replaceChildren();for(const module of data.modules){const tr=document.createElement('tr');cell(tr,module.label);cell(tr,module.status);cell(tr,module.visible?'Sichtbar':'Ausgeblendet');const td=cell(tr,'');const select=document.createElement('select');select.dataset.module=module.key;select.setAttribute('aria-label',module.label+' Modus');for(const [value,label] of [['auto','Automatisch'],['on','An'],['off','Aus']]){const opt=document.createElement('option');opt.value=value;opt.textContent=label;select.append(opt)}select.value=module.mode;td.append(select);$('adaptive-modules').append(tr)}adaptiveLoaded=true;$('adaptive-save').disabled=false;$('adaptive-status').textContent=[data.enabled?'Automatik aktiv':'Automatik pausiert',data.published?'Dashboard veröffentlicht':'Noch nicht veröffentlicht',data.publish_error,...Object.keys(data.errors).map(k=>k+': Datenquelle nicht prüfbar')].filter(Boolean).join(' · ');note('Modulstatus geladen.');if(save)await refreshOverview()}
 $('adaptive-save').disabled=true;$('adaptive-load').addEventListener('click',()=>run('Module laden …',loadAdaptive));$('adaptive-save').addEventListener('click',()=>{if(adaptiveLoaded)run('Module synchronisieren …',()=>loadAdaptive(true))});
 const jobLabels={'firewall-report':'Firewall-Bericht','energy-report':'Energiebericht','alert-inventory':'Alerting prüfen','doctor':'Stack Doctor','host-dashboard':'Host-Dashboard veröffentlichen','inventory-scan':'Geräte erkennen','scheduled-backup':'Automatische Sicherung','backup':'Sicherung','verify':'Prüfung','restore-modules':'Module wiederherstellen','stage-image':'Image vorbereiten'};
 const jobStates={queued:'Wartet',running:'Läuft',succeeded:'Erfolgreich',failed:'Fehler',interrupted:'Unterbrochen'};
@@ -106,13 +106,38 @@ async function loadCatalog(){
   try {
     const data=await api('/api/dashboard-catalog');
     for(const d of data.dashboards){
-      const tr=document.createElement('tr');const td=cell(tr,d.title);const uid=document.createElement('small');uid.className='device-hint';uid.textContent=d.uid;td.append(uid);
+      const tr=document.createElement('tr');tr.dataset.category=d.category;const td=cell(tr,d.title);const uid=document.createElement('small');uid.className='device-hint';uid.textContent=d.uid;td.append(uid);
       cell(tr,d.folder||'Hauptordner');cell(tr,d.category);
       const action=cell(tr,'','actions');
       if(d.can_archive)action.append(button('Archivieren',()=>{if(confirm('Dashboard '+d.title+' in den Archivordner verschieben? UID und Panels bleiben erhalten. JSON-Vorsicherung wird erstellt.'))run('Archivierung …',async()=>{try{const result=await api('/api/dashboard-catalog/archive',{uid:d.uid,version:d.version,confirm:true});note('Archiviert · Sicherung '+result.backup)}finally{await loadCatalog()}})}));
       rows.append(tr);
     }
-    $('catalog-status').textContent=data.dashboards.length+' Dashboards geprüft'+(data.limit_reached?' · Suchlimit erreicht, Liste möglicherweise unvollständig':'');
+    filterCatalog();$('catalog-status').textContent=data.dashboards.length+' Dashboards geprüft'+(data.limit_reached?' · Suchlimit erreicht, Liste möglicherweise unvollständig':'');
   }catch(e){$('catalog-status').textContent='Prüfung nicht möglich: '+e.message;throw e}
 }
 $('catalog-refresh').addEventListener('click',()=>run('Dashboards prüfen …',loadCatalog));
+
+function filterCatalog(){
+  const filter=$('catalog-filter').value;
+  for(const row of $('catalog-rows').children){
+    const c=row.dataset.category||'';
+    const group=c==='Eigene / weitere'?'custom':c.startsWith('Altbestand')||c==='Archiviert'?'legacy':'active';
+    row.hidden=filter!=='all'&&filter!==group;
+  }
+}
+$('catalog-filter').addEventListener('change',filterCatalog);
+let currentHome=null;
+async function loadHome(){
+  currentHome=null;$('home-set').disabled=true;
+  try{
+    currentHome=await api('/api/dashboard-home');
+    $('home-status').textContent=currentHome.is_homelab?'Homelab ist Organisations-Startseite.':'Aktuelle Startseiten-UID: '+(currentHome.uid||'Grafana-Standard');
+    $('home-set').disabled=currentHome.is_homelab;
+  }catch(e){$('home-status').textContent='Startseite nicht prüfbar: '+e.message}
+}
+$('home-refresh').addEventListener('click',loadHome);
+$('home-set').addEventListener('click',()=>{
+  if(!currentHome||!confirm('Homelab als Standard-Startseite dieser Grafana-Organisation setzen? Die bisherige Einstellung wird lokal gesichert.'))return;
+  const expected=currentHome.uid;$('home-set').disabled=true;
+  run('Startseite ändern …',async()=>{try{await api('/api/dashboard-home',{confirm:true,expected_uid:expected});note('Organisations-Startseite aktualisiert.')}finally{await loadHome()}});
+});

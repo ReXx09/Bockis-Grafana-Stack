@@ -83,3 +83,36 @@ def links(*, overview=False, hosts=False, security=False):
             result.append({"title":title,"type":"dashboards","tags":[tag],
                            "asDropdown":True,"keepTime":True,"includeVars":False})
     return result
+
+
+def collapse_details(panels, section_names):
+    """Collapse selected healthy rows after assigning stable IDs.
+
+    Grafana 11 stores children inside collapsed row panels. Their coordinates
+    remain absolute relative to the row's current position, while subsequent
+    visible rows are shifted up by the hidden height.
+    """
+    result = []
+    offset = 0
+    i = 0
+    while i < len(panels):
+        row = panels[i]
+        j = i + 1
+        while j < len(panels) and panels[j]["type"] != "row":
+            j += 1
+        children = panels[i+1:j]
+        original_y = row["gridPos"]["y"]
+        row["gridPos"]["y"] -= offset
+        for child in children:
+            child["gridPos"]["y"] -= offset
+        # A text warning must never be hidden inside a collapsed row.
+        if (row["type"] == "row" and row["title"] in section_names and children
+                and all(p["type"] != "text" for p in children)):
+            row["collapsed"] = True
+            row["panels"] = children
+            offset += max(p["gridPos"]["y"] + p["gridPos"]["h"] for p in children) - row["gridPos"]["y"] - 1
+            result.append(row)
+        else:
+            result.extend([row, *children])
+        i = j
+    return result

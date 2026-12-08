@@ -55,7 +55,7 @@ def catalog(config):
             row["category"] = "Hauptübersicht"
         elif uid in SECURITY:
             row["category"] = "Security"
-        elif "bocki-host-managed" in item.get("tags", []) or uid.startswith("bocki-host-"):
+        elif "bocki-v521-host-managed" in item.get("tags", []) and uid.startswith("bocki-host-"):
             row["category"] = "Host-Dashboard"
         elif uid in LEGACY:
             try:
