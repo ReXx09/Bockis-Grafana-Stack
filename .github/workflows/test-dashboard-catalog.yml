@@ -105,6 +105,12 @@ jobs:
                   try: alert_rules.create(manager,{"key":proposal["key"],"fingerprint":proposal["fingerprint"],"confirm":True})
                   except ValueError: pass
                   else: raise AssertionError("Existing rule overwritten")
+              from aio import host_watch
+              with patch.object(alert_rules,"_api",c._api):
+                  hb=host_watch.model(manager.config,"heartbeat-ci",15,1)
+                  made=alert_rules.create_model(manager.config,hb)
+                  _,rule=c._api(cfg,alert_rules.RULE_PATH+"/"+made["uid"])
+                  assert rule["isPaused"] is True and rule["condition"]=="C",rule
               native=[p for p in saved["panels"] if p["type"]=="alertlist"]
               assert len(native)==1 and native[0]["options"]["stateFilter"]["noData"],native
               from aio import dashboard_home as home

@@ -54,7 +54,7 @@ if(managed&&!hostDashboards.invalid)td.append(button('Module einstellen',()=>edi
 if(managed?.enabled&&!hostDashboards.invalid){td.append(button('Pausieren',()=>run('Host-Dashboard pausieren …',async()=>{await api('/api/inventory/host-dashboard',{host:h.host,enabled:false});await loadInventory()})))}
 if(!td.children.length&&inventoryPublished&&h.host!=='$__all'&&h.host!=='All'&&h.modules.some(m=>m.fields.includes('system/uptime'))){const a=document.createElement('a');a.textContent='V4 öffnen ↗';a.href='/grafana/d/bocki-adaptive-v4?'+new URLSearchParams({'var-host':h.host});a.target='_blank';a.rel='noopener';td.append(a)}
 if(!td.children.length)td.textContent='—';rows.append(tr)}if(!rows.children.length){const tr=document.createElement('tr');cell(tr,'Keine passenden Hosts erkannt').colSpan=5;rows.append(tr)}}
-async function loadInventory(){const data=await api('/api/inventory');hostModuleLabels=data.module_labels||{};inventoryHosts=data.hosts;inventoryPublished=data.dashboard_published;hostDashboards=data.host_dashboards||{entries:{},invalid:false};inventoryStatus=data.status;$('inventory-enabled').checked=data.enabled;$('inventory-save').disabled=data.status==='invalid';$('inventory-scan').disabled=!data.enabled||['invalid','unconfigured'].includes(data.status);$('inventory-total').textContent=data.hosts.length;for(const k of ['recent','stale','unknown'])$('inventory-'+k).textContent=data.hosts.filter(h=>h.state===k).length;$('inventory-status').textContent=[{ok:'Abfrage erfolgreich',unknown:'Abfrage nicht bestätigt',paused:'Erkennung pausiert',unconfigured:'Stack noch nicht konfiguriert',invalid:'Inventar beschädigt'}[data.status],data.scope_changed?'Organisation/Bucket geändert; bisheriges Inventar bis zur erfolgreichen neuen Abfrage ausgeblendet.':'','Letzte erfolgreiche Abfrage: '+inventoryTime(data.checked_at),data.error,hostDashboards.invalid?'Host-Dashboard-Registry beschädigt':''].filter(Boolean).join(' · ');renderInventory()}
+async function loadInventory(){const data=await api('/api/inventory');hostModuleLabels=data.module_labels||{};inventoryHosts=data.hosts;inventoryPublished=data.dashboard_published;hostDashboards=data.host_dashboards||{entries:{},invalid:false};inventoryStatus=data.status;$('inventory-enabled').checked=data.enabled;$('inventory-save').disabled=data.status==='invalid';$('inventory-scan').disabled=!data.enabled||['invalid','unconfigured'].includes(data.status);$('inventory-total').textContent=data.hosts.length;for(const k of ['recent','stale','unknown'])$('inventory-'+k).textContent=data.hosts.filter(h=>h.state===k).length;$('inventory-status').textContent=[{ok:'Abfrage erfolgreich',unknown:'Abfrage nicht bestätigt',paused:'Erkennung pausiert',unconfigured:'Stack noch nicht konfiguriert',invalid:'Inventar beschädigt'}[data.status],data.scope_changed?'Organisation/Bucket geändert; bisheriges Inventar bis zur erfolgreichen neuen Abfrage ausgeblendet.':'','Letzte erfolgreiche Abfrage: '+inventoryTime(data.checked_at),data.error,hostDashboards.invalid?'Host-Dashboard-Registry beschädigt':''].filter(Boolean).join(' · ');renderInventory();renderHostWatch(data.host_watch)}
 $('inventory-filter').addEventListener('input',renderInventory);$('inventory-refresh').addEventListener('click',()=>run('Inventar laden …',loadInventory));$('inventory-form').addEventListener('submit',e=>{e.preventDefault();run('Erkennung konfigurieren …',async()=>{await api('/api/inventory',{enabled:$('inventory-enabled').checked});await loadInventory();note('Erkennungseinstellungen gespeichert.')})});$('inventory-scan').addEventListener('click',()=>run('Erkennung anfordern …',()=>startJob({kind:'inventory-scan'})));
 $('agent-form').addEventListener('submit',e=>{e.preventDefault();run('Agent-Vorlage erstellen …',async()=>{$('agent-config').value=(await api('/api/inventory/agent-template',Object.fromEntries(new FormData(e.target)))).config;$('agent-download').disabled=false;note('Agent-Vorlage ohne Zugangsdaten erstellt.')})});$('agent-download').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([$('agent-config').value],{type:'text/plain'}));const a=document.createElement('a');a.href=url;a.download='telegraf.conf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
 
@@ -229,3 +229,25 @@ async function loadRulePreview(){
   }catch(e){$('rule-status').textContent=e.message;throw e}
 }
 $('rule-preview').addEventListener('click',()=>run('Alarmvorschläge prüfen …',loadRulePreview));
+
+function renderHostWatch(data){
+  const select=$('watch-host'),rows=$('watch-rows');
+  select.replaceChildren();rows.replaceChildren();$('watch-add').disabled=true;
+  if(!data){$('watch-status').textContent='Nicht prüfbar';return}
+  $('watch-status').textContent=data.invalid?'Überwachungsliste beschädigt':(data.source_ok?'Quelle geprüft: ':'Quelle nicht bestätigt: ')+inventoryTime(data.checked_at)+' · '+data.hosts.length+' erwartete Hosts';
+  for(const name of data.candidates){const opt=document.createElement('option');opt.value=name;opt.textContent=name;select.append(opt)}
+  $('watch-add').disabled=data.invalid||!data.source_ok||!data.candidates.length;
+  for(const h of data.hosts){
+    const tr=document.createElement('tr');cell(tr,h.host);cell(tr,inventoryTime(h.last_seen));
+    cell(tr,({recent:'Lebenszeichen vorhanden',missing:'Lebenszeichen fehlt',unknown:'Nicht prüfbar'})[h.state], 'state '+(h.state==='recent'?'ready':h.state==='missing'?'warning':'unknown'));
+    cell(tr,h.minutes+' min');const actions=cell(tr,'','actions');
+    const create=button('Pausierte Regel anlegen',()=>{
+      if(confirm(h.host+': Heartbeat-Regel pausiert anlegen? Eine vorhandene Regel wird nicht geändert.'))run('Heartbeat-Regel anlegen …',async()=>{await api('/api/host-watch/rule',{host:h.host,minutes:h.minutes,confirm:true});note('Pausierte Heartbeat-Regel angelegt. In Grafana prüfen.')})
+    });create.disabled=data.invalid||!data.source_ok||h.state!=='recent';
+    const remove=button('Aus Auswahl entfernen',()=>{
+      if(confirm(h.host+' aus der erwarteten Host-Liste entfernen? Eine vorhandene Grafana-Regel bleibt bestehen und muss dort separat geprüft werden.'))run('Host-Auswahl speichern …',async()=>{await api('/api/host-watch',{host:h.host,minutes:h.minutes,enabled:false});await loadInventory()})
+    });remove.disabled=data.invalid;actions.append(create,remove);rows.append(tr);
+  }
+}
+$('watch-form').addEventListener('submit',e=>{e.preventDefault();run('Host-Auswahl speichern …',async()=>{await api('/api/host-watch',{host:$('watch-host').value,minutes:Number($('watch-minutes').value),enabled:true});await loadInventory()})});
+setInterval(()=>{if(!document.hidden&&$('inventory-view').classList.contains('active')&&!busy)loadInventory().catch(e=>note(e.message))},60000);

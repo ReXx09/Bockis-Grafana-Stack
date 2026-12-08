@@ -109,6 +109,10 @@ def create(manager,payload):
     module,field,*_=SPECS[key]
     if _modes(manager).get(module)=="off" or field not in influx_fields(cfg,{field}):
         raise ValueError("Aktuelles Messfeld fehlt oder Modul deaktiviert")
+    return create_model(cfg,rule)
+
+
+def create_model(cfg,rule):
     status,_=_api(cfg,RULE_PATH+"/"+rule["uid"],accepted=(200,404))
     if status!=404:
         raise ValueError("UID bereits belegt; keine Änderung")

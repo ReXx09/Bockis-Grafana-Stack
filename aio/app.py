@@ -21,7 +21,7 @@ from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
 from .dashboard_catalog import (catalog as dashboard_catalog, archive as archive_dashboard,
                                 archive_batch, validate_batch)
-from . import dashboard_home, dashboard_migration, dashboard_folders, alert_center, alert_rules
+from . import dashboard_home, dashboard_migration, dashboard_folders, alert_center, alert_rules, host_watch
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -83,6 +83,7 @@ class Manager:
         self.audit = Audit(data_dir / "audit-v56.json")
         self.adaptive = AdaptiveManager(data_dir / "adaptive-v4.json")
         self.inventory = Inventory(data_dir / "inventory-v52.json")
+        self.host_watch = host_watch.HostWatch(data_dir / "host-watch-v5611.json")
         self.host_dashboards = HostDashboards(data_dir / "host-dashboards-v521.json")
         self.docker = docker or DockerClient()
         self.docker_error: str | None = None
@@ -576,6 +577,7 @@ class Handler(BaseHTTPRequestHandler):
             result["dashboard_published"] = self.manager.adaptive.snapshot()["published"]
             result["host_dashboards"] = self.manager.host_dashboards.snapshot(self.manager.config)
             result["module_labels"] = HOST_MODULE_LABELS
+            result["host_watch"] = self.manager.host_watch.snapshot(self.manager.config,self.manager.inventory)
             self._send(HTTPStatus.OK, result)
             return
         if self.path == "/api/jobs":
@@ -698,6 +700,18 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("JSON-Objekt erwartet")
+            if self.path == "/api/host-watch":
+                self.manager.host_watch.configure(dict(self.manager.config),self.manager.inventory,payload)
+                self._send(HTTPStatus.OK,self.manager.host_watch.snapshot(self.manager.config,self.manager.inventory))
+                return
+            if self.path == "/api/host-watch/rule":
+                try:
+                    result=host_watch.create_rule(self.manager,payload)
+                except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):
+                    self._send(HTTPStatus.BAD_REQUEST,{"error":"Heartbeat-Regel nicht bestätigt. Auswahl, Grafana und vorhandene UID prüfen."})
+                    return
+                self._send(HTTPStatus.OK,result)
+                return
             if self.path == "/api/alert-rules/create":
                 try:
                     result = alert_rules.create(self.manager, payload)

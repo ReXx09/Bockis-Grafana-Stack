@@ -95,6 +95,7 @@ class BackupStore:
                 copy(data/'energy-v54.json','manager/energy-v54.json')
                 copy(data/'audit-v56.json','manager/audit-v56.json')
                 copy(data/'inventory-v52.json','manager/inventory-v52.json')
+                copy(data/'host-watch-v5611.json','manager/host-watch-v5611.json')
                 copy(data/'host-dashboards-v521.json','manager/host-dashboards-v521.json')
                 copy(host/'telegraf.custom.conf','host/telegraf.custom.conf')
                 for directory, prefix in ((data/'generated','manager/generated'),(host/'generated','host/generated')):
