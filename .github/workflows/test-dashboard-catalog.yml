@@ -78,3 +78,72 @@ jobs:
                   c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":model,"overwrite":False})
                   assert c._get(cfg,model["uid"])["dashboard"]["uid"]==model["uid"]
           PY
+      - name: Verify complete Grafana detach with backup and UI-edited dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs --tail 60 bocki-detach-ci || true; docker rm -f bocki-detach-ci >/dev/null 2>&1 || true' EXIT
+          export DETACH_ROOT="$RUNNER_TEMP/detach-test"
+          mkdir -p "$DETACH_ROOT/generated" "$DETACH_ROOT/grafana"
+          python - <<'PY'
+          import os,json
+          from pathlib import Path
+          from aio.dashboard_detach import STOCK
+          p=Path(os.environ["DETACH_ROOT"])
+          (p/"generated/grafana-dashboards.yml").write_text(STOCK)
+          (p/"generated/bocki-opnsense-v2.json").write_text(json.dumps({"uid":"bocki-opnsense-v2","title":"Legacy source","tags":["bocki"],"schemaVersion":39,"panels":[]}))
+          (p/"config.json").write_text("{}")
+          PY
+          docker run -d --name bocki-detach-ci --user "$(id -u):$(id -g)" -p 127.0.0.1:33001:3000 -e GF_SECURITY_ADMIN_PASSWORD=ci-only-password -e GF_SERVER_ROOT_URL=http://localhost:3000/grafana/ -e GF_SERVER_SERVE_FROM_SUB_PATH=true -v "$DETACH_ROOT/grafana:/var/lib/grafana" -v "$DETACH_ROOT/generated/grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro" -v "$DETACH_ROOT/generated/bocki-opnsense-v2.json:/var/lib/grafana/dashboards/bocki-opnsense-v2.json:ro" grafana/grafana:11.5.2
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:33001/grafana/api/health; then break; fi; sleep 1; done
+          python - <<'PY'
+          import os,time,json,subprocess,threading
+          from pathlib import Path
+          from types import SimpleNamespace
+          from unittest.mock import patch
+          from aio import dashboard_catalog as c, dashboard_detach as d, adaptive
+          from aio.dashboards import v4
+          from aio.safe_backup import BackupStore
+          from aio.adaptive import request
+          root=Path(os.environ["DETACH_ROOT"])
+          cfg={"grafana_admin_user":"admin","grafana_admin_password":"ci-only-password","configured":True,"host_data_dir":str(root)}
+          def local(host,port,path,**kwargs):return request("127.0.0.1",33001,path,**kwargs)
+          class RealDocker:
+              def inspect(self,name):
+                  assert name==d.NAME
+                  return json.loads(subprocess.check_output(["docker","inspect","bocki-detach-ci"]))[0]
+              def exec_run(self,name,cmd):
+                  assert name==d.NAME
+                  return subprocess.check_output(["docker","exec","bocki-detach-ci",*cmd],text=True)
+          mgr=SimpleNamespace(config=cfg,data_dir=root,docker=RealDocker(),adaptive=SimpleNamespace(lock=threading.RLock()))
+          mgr.backups=BackupStore(mgr)
+          uid="bocki-opnsense-v2"
+          with patch.object(c,"request",local),patch.object(adaptive,"request",local):
+              for _ in range(30):
+                  try:
+                      original=c._get(cfg,uid)
+                      if original["meta"]["provisioned"]:break
+                  except ValueError:pass
+                  time.sleep(1)
+              else:raise RuntimeError("Provisioned dashboard missing")
+              assert original["meta"]["provisionedExternalId"]=="/var/lib/grafana/dashboards/bocki-opnsense-v2.json", original["meta"]
+              model=original["dashboard"]
+              model["title"]="UI edited title"
+              c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":model,"overwrite":False})
+              adaptive.publish(cfg,v4.dashboard())
+              before=c._get(cfg,uid)["dashboard"]
+              preview=d.preview(mgr)
+              assert [r["uid"] for r in preview["dashboards"]]==[uid],preview
+              result=d.detach(mgr,preview["fingerprint"],print)
+              assert result["detached"]==1,result
+              assert mgr.backups.verify(result["backup_id"],print)["grafana_sqlite"]
+              after=c._get(cfg,uid)
+              assert not after["meta"]["provisioned"],after
+              assert before==after["dashboard"],after
+              assert (root/"generated/bocki-opnsense-v2.json").exists()
+              rows={x["uid"]:x for x in c.catalog(cfg)["dashboards"]}
+              assert rows[uid]["can_archive"],rows
+              moved=c.archive(cfg,root,{"uid":uid,"version":rows[uid]["version"],"confirm":True})
+              assert moved["status"]=="archived"
+              assert c._get(cfg,v4.UID)["dashboard"]["uid"]==v4.UID
+          PY
