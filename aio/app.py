@@ -20,7 +20,7 @@ from .webui import asset
 from .security_center import Audit, private_file, report as security_report
 from .jobs import Jobs
 from .dashboard_catalog import catalog as dashboard_catalog, archive as archive_dashboard
-from . import dashboard_home, dashboard_migration
+from . import dashboard_home, dashboard_migration, dashboard_detach
 from .runtime_log import LOG, configure as configure_logging, post_result, StatusMonitor
 from .safe_backup import BackupStore
 from .backup_schedule import BackupSchedule
@@ -586,6 +586,12 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/state":
             self._send(HTTPStatus.OK, self.manager.state())
             return
+        if self.path == "/api/dashboard-detach":
+            try:
+                self._send(HTTPStatus.OK, dashboard_detach.preview(self.manager))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, DockerApiError, http.client.HTTPException):
+                self._send(HTTPStatus.BAD_REQUEST, {"error":"Migration nicht freigegeben: Standard-Provider, Mounts, Serveradmin, Hauptdashboard und Altbestände prüfen."})
+            return
         if self.path == "/api/dashboard-migration":
             try:
                 self._send(HTTPStatus.OK, dashboard_migration.assess(dict(self.manager.config), self.manager.docker))
@@ -731,7 +737,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/jobs":
                 kind = payload.get("kind")
                 backups = self.manager.backups
-                if kind == "energy-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in WINDOWS:
+                if kind == "dashboard-detach" and set(payload)=={"kind","fingerprint","confirm"} and payload["confirm"] is True:
+                    work = lambda stage: dashboard_detach.detach(self.manager,payload["fingerprint"],stage)
+                elif kind == "energy-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in WINDOWS:
                     work = lambda stage: energy_report(dict(self.manager.config), self.manager.energy, payload["hours"], stage)
                 elif kind == "firewall-report" and set(payload) == {"kind", "hours"} and type(payload["hours"]) is int and payload["hours"] in FIREWALL_WINDOWS:
                     work = lambda stage: firewall_report(dict(self.manager.config), payload["hours"], stage)
