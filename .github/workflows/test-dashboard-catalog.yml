@@ -1,0 +1,57 @@
+name: Grafana dashboard catalog integration
+on:
+  pull_request:
+    paths:
+      - 'aio/**'
+      - '.github/workflows/test-dashboard-catalog.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Run unit tests
+        run: python -m unittest discover -s aio -t . -q
+      - name: Verify dashboard archive on Grafana 11.5.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          trap 'docker logs --tail 100 bocki-test-grafana || true; docker rm -f bocki-test-grafana >/dev/null 2>&1 || true' EXIT
+          mkdir -p "$RUNNER_TEMP/bocki-dashboard-fixtures"
+          printf '%s\n' '{"uid":"bocki-opnsense-v2","title":"Provisioned legacy","tags":["bocki"],"schemaVersion":39,"panels":[]}' > "$RUNNER_TEMP/bocki-dashboard-fixtures/legacy.json"
+          printf '%s\n' 'apiVersion: 1' 'providers:' '  - name: fixture' '    type: file' '    options:' '      path: /var/lib/grafana/fixtures' > "$RUNNER_TEMP/bocki-dashboard-provider.yml"
+          docker run -d --name bocki-test-grafana -p 127.0.0.1:33000:3000 -e GF_SECURITY_ADMIN_PASSWORD=ci-only-password -e GF_SERVER_ROOT_URL=http://localhost:3000/grafana/ -e GF_SERVER_SERVE_FROM_SUB_PATH=true -v "$RUNNER_TEMP/bocki-dashboard-fixtures:/var/lib/grafana/fixtures:ro" -v "$RUNNER_TEMP/bocki-dashboard-provider.yml:/etc/grafana/provisioning/dashboards/fixture.yml:ro" grafana/grafana:11.5.2
+          for i in {1..90}; do if curl -fsS http://127.0.0.1:33000/grafana/api/health; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:33000/grafana/api/health
+          python - <<'PY'
+          import tempfile, time
+          from pathlib import Path
+          from unittest.mock import patch
+          from aio import dashboard_catalog as c
+          from aio.adaptive import request
+          cfg={"grafana_admin_user":"admin","grafana_admin_password":"ci-only-password"}
+          def local(host, port, path, **kwargs):
+              return request("127.0.0.1",33000,path,**kwargs)
+          with patch.object(c,"request",local), tempfile.TemporaryDirectory() as tmp:
+              for uid,title in [("bocki-all-in-one","Legacy"),("my-own","Custom")]:
+                  c._api(cfg,"/dashboards/db",method="POST",body={"dashboard":{"uid":uid,"title":title,"tags":["bocki"],"schemaVersion":39,"panels":[]},"overwrite":False})
+              for _ in range(30):
+                  rows={x["uid"]:x for x in c.catalog(cfg)["dashboards"]}
+                  if "bocki-opnsense-v2" in rows: break
+                  time.sleep(1)
+              assert rows["bocki-all-in-one"]["can_archive"],rows
+              assert not rows["my-own"]["can_archive"],rows
+              assert not rows["bocki-opnsense-v2"]["can_archive"],rows
+              assert rows["bocki-opnsense-v2"]["category"]=="Altbestand – dateibasiert",rows
+              result=c.archive(cfg,Path(tmp),{"uid":"bocki-all-in-one","version":rows["bocki-all-in-one"]["version"],"confirm":True})
+              assert (Path(tmp)/"dashboard-archive"/result["backup"]).is_file()
+              assert c._get(cfg,"bocki-all-in-one")["meta"]["folderUid"]==c.ARCHIVE_UID
+              assert c._get(cfg,"my-own")["dashboard"]["title"]=="Custom"
+              assert c._get(cfg,"bocki-opnsense-v2")["meta"]["provisioned"]
+          PY
