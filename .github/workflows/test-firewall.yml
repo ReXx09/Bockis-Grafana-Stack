@@ -112,3 +112,5 @@ jobs:
           docker start "$original"
           ready
           test "$(docker inspect --format '{{.Id}}' bocki-rehearsal-alloy)" = "$original"
+      - name: Exercise actual exchange engine with rollback and success
+        run: PYTHONPATH=. python tests/alloy_exchange_integration.py

@@ -63,6 +63,9 @@ class Jobs:
             self._change(record, status='running', stage='Wird ausgeführt')
             LOG.info('Job %s started', job_kind(record['kind']))
             result = work(lambda stage: self._change(record, stage=stage))
+            if record['kind'] == 'alloy-exchange' and result.get('exchange_outcome') != 'updated':
+                self._change(record,status='failed',stage='Update fehlgeschlagen; Original wieder aktiv',result=result,finished=now())
+                return
             if record['kind'] == 'dashboard-archive-batch' and result.get('archive_outcome') != 'complete':
                 self._change(record, status='failed', stage='Archivierung teilweise / nicht bestätigt; Liste neu prüfen', result=result, finished=now())
                 LOG.warning('Job %s incomplete; see job history', job_kind(record['kind']))
