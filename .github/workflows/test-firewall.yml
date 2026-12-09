@@ -67,3 +67,48 @@ jobs:
               elif panel['title']=='Blockierungen · Quell-IP':assert len(vector)==1 and total==2,vector
               else:assert total==expected[panel['title']],(expr,vector)
           PY
+      - name: Isolated Alloy startup and service-topology replacement rehearsal
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=$(mktemp)
+          export CI_CONFIG="$config"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from aio.alloy_firewall import config
+          Path(os.environ["CI_CONFIG"]).write_text(config())
+          PY
+          chmod 644 "$config"
+          net=bocki-alloy-rehearsal
+          docker network create "$net"
+          trap 'docker rm -f bocki-rehearsal-alloy bocki-rehearsal-held >/dev/null 2>&1 || true; docker network rm "$net" >/dev/null 2>&1 || true; rm -f "$config"' EXIT
+          docker pull grafana/alloy:v1.7.5
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from aio.docker_api import DockerClient
+          from aio.alloy_candidate import run_isolated
+          d=DockerClient()
+          run_isolated(d,d.image_id("grafana/alloy:v1.7.5"),Path(os.environ["CI_CONFIG"]),print)
+          PY
+          start_alloy() {
+            docker run -d --name bocki-rehearsal-alloy --network "$net" --network-alias alloy -p 127.0.0.1:15514:5514/udp -p 127.0.0.1:22345:12345 -v "$config:/etc/alloy/config.alloy:ro" grafana/alloy:v1.7.5 run --disable-reporting --server.http.listen-addr=0.0.0.0:12345 /etc/alloy/config.alloy
+          }
+          ready() {
+            for i in {1..45}; do if curl -fsS http://127.0.0.1:22345/-/ready; then return; fi; sleep 1; done
+            return 1
+          }
+          original=$(start_alloy)
+          ready
+          docker stop "$original"
+          docker rename "$original" bocki-rehearsal-held
+          candidate=$(start_alloy)
+          ready
+          test "$original" != "$candidate"
+          test "$(docker inspect --format '{{.State.Running}}' "$original")" = false
+          docker rm -f "$candidate"
+          docker rename "$original" bocki-rehearsal-alloy
+          docker start "$original"
+          ready
+          test "$(docker inspect --format '{{.Id}}' bocki-rehearsal-alloy)" = "$original"

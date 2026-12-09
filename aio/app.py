@@ -30,7 +30,7 @@ from .host_dashboards import HostDashboards
 from .dashboards.host import MODULE_LABELS as HOST_MODULE_LABELS
 from .install_profiles import preview as profile_preview
 from .update_worker import run_worker, reports
-from . import deployment_plan
+from . import deployment_plan, alloy_candidate
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -828,6 +828,8 @@ class Handler(BaseHTTPRequestHandler):
                     if kind == "restore-modules" and payload.get("confirm") is not True:
                         raise ValueError("Wiederherstellung bestätigen")
                     work = lambda stage: (backups.verify if kind == "verify" else backups.restore_modules)(ident, stage)
+                elif kind == "alloy-candidate" and set(payload)=={"kind","service","fingerprint","confirm"} and payload["service"]=="alloy" and payload["confirm"] is True:
+                    work=lambda stage: alloy_candidate.check(self.manager,payload,stage)
                 elif kind == "deployment-plan" and set(payload)=={"kind","service","fingerprint","confirm"} and payload["confirm"] is True:
                     if not isinstance(payload["service"],str) or payload["service"] not in SERVICE_DEFINITIONS or not isinstance(payload["fingerprint"],str):
                         raise ValueError("Ungültiger Wartungsplan")
