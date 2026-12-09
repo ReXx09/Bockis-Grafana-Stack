@@ -10,7 +10,7 @@ from .services import SERVICE_DEFINITIONS
 LOG = logging.getLogger("bocki")
 KINDS = frozenset(("backup", "verify", "restore-modules", "stage-image",
                    "doctor", "inventory-scan", "host-dashboard", "energy-report",
-                   "firewall-report", "alert-inventory", "dashboard-archive-batch"))
+                   "firewall-report", "alert-inventory", "dashboard-archive-batch", "deployment-plan"))
 ROUTES = frozenset(("/api/setup", "/api/install", "/api/jobs", "/api/dashboard-catalog/archive", "/api/dashboard-catalog/organize", "/api/dashboard-catalog/restore", "/api/dashboard-home", "/api/alert-rules/create", "/api/host-watch", "/api/host-watch/rule",
     "/api/backup-schedule", "/api/dashboard/v4", "/api/inventory",
     "/api/inventory/host-modes", "/api/inventory/host-dashboard",
