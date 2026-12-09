@@ -71,7 +71,16 @@ def _normalized_config(obj):
 def _normalized_host(obj):
     host=dict(obj["HostConfig"])
     host.pop("RestartPolicy",None)
-    # Docker defaults are compared, including all security/resource options.
+    # Moby initializes a nil OomKillDisable pointer to false. On hosts
+    # without kernel support it can also discard the value back to nil.
+    # Only normalize the default; true or invalid values never pass.
+    oom=host.get("OomKillDisable")
+    if oom is not None and type(oom) is not bool:
+        raise ValueError("Ungültige OOM-Konfiguration")
+    if oom is True:
+        raise ValueError("Deaktivierter OOM-Killer nicht unterstützt")
+    host["OomKillDisable"]=False
+    # All other Docker defaults and security/resource options remain exact.
     return host
 
 def _mounts(obj):

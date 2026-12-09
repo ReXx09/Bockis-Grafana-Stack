@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory() as tmp:
         x._ready(d,old,old_image)
         atomic_json(manager.update_reports/"alloy.json",{"service":"alloy","status":"image-pulled","checked_at":now(),"container_id":old,"previous_image_id":old_image,"candidate_image_id":image,"update_available":True})
         plan=x.inspect_plan(manager,"alloy")[0]
+        # Only this boolean/default is safe to print; never inspect environment.
+        print("Original OomKillDisable:",d.inspect(old)["HostConfig"].get("OomKillDisable"))
         real_ready=x._ready
         def fail_candidate(docker,ident,im,token=None,timeout=60):
             if token:raise ValueError("CI intentional candidate readiness failure")

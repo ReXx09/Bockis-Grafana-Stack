@@ -46,3 +46,10 @@ relaxed. The new view is read-only and cannot trigger rollback, delete a journal
 or remove an original container. The previously failed hosted CI test rejected
 a configuration mismatch before stopping the original; new diagnostics aid
 investigation without suppressing the safeguard.
+
+Hosted CI identified HostConfig.OomKillDisable as the sole differing field.
+Moby initializes nil to false (daemon/daemon_unix.go) and may discard the
+field when unsupported by the kernel. Normalize only missing/null/false;
+true and invalid values are rejected, every other field remains exact.
+Regression tests cover both directions and ensure other resource limits
+remain distinct. See https://github.com/moby/moby/blob/master/daemon/daemon_unix.go.

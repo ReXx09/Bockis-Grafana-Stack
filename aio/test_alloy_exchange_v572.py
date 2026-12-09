@@ -36,6 +36,17 @@ class ExchangeTests(unittest.TestCase):
         d.remove.assert_called_once_with(NEW)
         d.rename.assert_called_once_with(OLD,x.NAME)
         d.start.assert_called_once_with(OLD)
+    def test_oom_default_equivalence_only(self):
+        for old,new in ((None,False),(False,None),(None,None),(False,False)):
+            self.assertEqual(x._normalized_host({"HostConfig":{"OomKillDisable":old}}),
+                             x._normalized_host({"HostConfig":{"OomKillDisable":new}}))
+        self.assertEqual(x._normalized_host({"HostConfig":{}}),
+                         x._normalized_host({"HostConfig":{"OomKillDisable":False}}))
+        for value in (True,0,"false"):
+            with self.assertRaises(ValueError):
+                x._normalized_host({"HostConfig":{"OomKillDisable":value}})
+        self.assertNotEqual(x._normalized_host({"HostConfig":{"Memory":0}}),
+                            x._normalized_host({"HostConfig":{"Memory":123}}))
     def test_policy_requires_confirmation(self):
         d=Mock()
         d.inspect.return_value={"HostConfig":{"RestartPolicy":{"Name":"no","MaximumRetryCount":0}}}
