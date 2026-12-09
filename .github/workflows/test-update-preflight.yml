@@ -46,3 +46,5 @@ jobs:
           assert actual['Image'] == os.environ['BASELINE_IMAGE']
           assert actual['State']['Running']
           PY
+      - name: Rehearse replacement and rollback on disposable containers
+        run: PYTHONPATH=. python tests/deployment_rehearsal.py
