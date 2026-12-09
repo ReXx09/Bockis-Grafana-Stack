@@ -27,7 +27,7 @@ def run():
             time.sleep(.25)
         return False
     def spec(image,cmd):
-        return {"Image":image,"Cmd":cmd,"HostConfig":{"NetworkMode":"none","RestartPolicy":{"Name":"no"}}}
+        return {"Image":image,"Cmd":cmd,"StopTimeout":2,"HostConfig":{"NetworkMode":"none","RestartPolicy":{"Name":"no"}}}
     try:
         d.create_container(name,spec(old,["sleep","300"]))
         old_id=d.inspect(name)["Id"]

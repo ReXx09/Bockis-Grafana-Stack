@@ -24,3 +24,8 @@ production rollback test. No production access. Future deployment must
 handle network aliases, restart policy, host ports, custom mounts, app data
 compatibility, service-specific readiness, interruption recovery and external
 backups before enabling any actual replacements.
+
+The Docker client now allows 60 seconds of socket inactivity for stop/restart
+requests instead of 10 seconds, to accommodate the default graceful stop.
+Custom stop periods longer than this still require separate handling. The
+isolated test containers have a two-second stop grace period.

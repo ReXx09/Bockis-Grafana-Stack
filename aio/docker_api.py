@@ -32,7 +32,10 @@ class DockerClient:
         ).encode() + body
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
-            connection.settimeout(10)
+            # Stop/restart may wait for Docker's graceful stop period.
+            # Do not race the default 10-second Linux stop timeout.
+            lifecycle = method == "POST" and path.endswith(("/stop", "/restart"))
+            connection.settimeout(60 if lifecycle else 10)
             connection.connect(self.socket_path)
             connection.sendall(request)
             response = b""
