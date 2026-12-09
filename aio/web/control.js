@@ -8,7 +8,7 @@ function button(text,action){const el=document.createElement('button');el.type='
 function note(message){$('notice').textContent=message;$('progress').textContent=message;const log=$('live-log');if(log.textContent==='Noch keine Aktionen.')log.textContent='';log.textContent=(log.textContent+`[${new Date().toLocaleTimeString('de-DE')}] ${message}\n`).split('\n').slice(-200).join('\n')}
 let busy=false;let configured=false;let filled=false;let checking=false;
 async function run(message,fn){if(busy)return;busy=true;note(message);try{await fn()}catch(err){note('Fehler: '+err.message)}finally{busy=false}}
-function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view'){run('Dashboards prüfen …',loadCatalog);loadHome();}if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view'){loadPlus(true).catch(e=>note(e.message));loadLiveAlerts();}if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
+function view(id){const nav=document.querySelector(`[data-view="${id}"]`);if(!nav)return;for(const b of document.querySelectorAll('[data-view]')){b.classList.toggle('active',b===nav);if(b===nav)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}for(const s of document.querySelectorAll('.view-section'))s.classList.toggle('active',s.id===id);$('page-title').textContent=nav.textContent;$('breadcrumb').textContent=nav.textContent.toUpperCase();if(id==='adaptive-view')run('Module laden …',loadAdaptive);if(id==='catalog-view'){run('Dashboards prüfen …',loadCatalog);loadHome();}if(id==='services-view'||id==='setup-view')refreshState().catch(e=>note(e.message));if(id==='overview-view')refreshOverview();if(id==='maintenance-view'){loadBackups().catch(e=>note(e.message));loadSchedule().catch(e=>note(e.message));loadPreflight().catch(e=>note(e.message));loadRecovery().catch(e=>note(e.message))}if(id==='jobs-view')loadJobs().catch(e=>note(e.message));if(id==='inventory-view')loadInventory().catch(e=>note(e.message));if(id==='security-view')loadSecurity().catch(e=>note(e.message));if(id==='monitoring-view'){loadPlus(true).catch(e=>note(e.message));loadLiveAlerts();}if(id==='doctor-view')loadDoctor().catch(e=>note(e.message));if(id==='hardening-view'){loadHardening();loadAudit()}}
 for(const el of document.querySelectorAll('[data-view],[data-go]'))el.addEventListener('click',()=>view(el.dataset.view||el.dataset.go));
 function theme(value){document.documentElement.dataset.theme=value;$('theme').textContent=value==='light'?'Dark Mode':'Light Mode';try{localStorage.setItem('bocki-theme',value)}catch{}}
 try{theme(localStorage.getItem('bocki-theme')==='light'?'light':'dark')}catch{theme('dark')}
@@ -283,3 +283,20 @@ $('alloy-exchange').addEventListener('click',()=>{
   if(!deploymentPlan||!deploymentPlan.experimental_exchange||!confirm('Alloy im Wartungsfenster austauschen? Externe Sicherung vorhanden, keine parallelen Docker-Aktionen? UDP-Logverlust möglich. Original und Journal bleiben erhalten.'))return;
   const p=deploymentPlan;resetDeployment();run('Experimentellen Austausch anfordern …',()=>startJob({kind:'alloy-exchange',service:'alloy',fingerprint:p.fingerprint,confirm:true}));
 });
+
+async function loadRecovery(){
+  $('recovery-rows').replaceChildren();$('recovery-status').textContent='Prüfe Journal und Docker …';
+  try{
+    const r=await api('/api/alloy-recovery');
+    $('recovery-status').textContent=r.status==='empty'?'Kein Austauschjournal vorhanden.':(r.status==='observed'?'Containerliste gelesen':'Nicht vollständig prüfbar')+' · weiterer Austausch gesperrt.';
+    const states={running:'Läuft',stopped:'Gestoppt',absent:'Nicht in Containerliste',unrecorded:'ID nicht aufgezeichnet',unknown:'Nicht prüfbar',mismatch:'Identität abweichend'};
+    function containerText(c){return c?[states[c.state]||'Nicht prüfbar',c.role,c.restart_policy,c.id].filter(Boolean).join(' · '):'—'}
+    for(const j of r.journals){
+      const tr=document.createElement('tr');cell(tr,[j.journal,j.phase].filter(Boolean).join(' · ')||'Ungültiges Journal');
+      cell(tr,containerText(j.original));cell(tr,containerText(j.candidate));
+      const labels={'original-observed':'Original aktiv beobachtet','replacement-observed':'Kandidat aktiv, Original erhalten','manual-review':'Manuelle Prüfung erforderlich','invalid-journal':'Journal ungültig'};
+      cell(tr,[labels[j.observation],j.backup_id?'Backup '+j.backup_id:'',...(j.differences||[])].filter(Boolean).join(' · '));$('recovery-rows').append(tr);
+    }
+  }catch(e){$('recovery-status').textContent='Journal nicht prüfbar; keine Freigabe.';throw e}
+}
+$('recovery-refresh').addEventListener('click',()=>run('Wiederherstellung prüfen …',loadRecovery));

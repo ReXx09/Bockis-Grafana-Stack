@@ -30,7 +30,7 @@ from .host_dashboards import HostDashboards
 from .dashboards.host import MODULE_LABELS as HOST_MODULE_LABELS
 from .install_profiles import preview as profile_preview
 from .update_worker import run_worker, reports
-from . import deployment_plan, alloy_candidate, alloy_exchange
+from . import deployment_plan, alloy_candidate, alloy_exchange, alloy_recovery
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -590,11 +590,14 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/backup-schedule":
             self._send(HTTPStatus.OK, self.manager.backup_schedule.snapshot())
             return
+        if self.path == "/api/alloy-recovery":
+            self._send(HTTPStatus.OK,alloy_recovery.overview(self.manager))
+            return
         if self.path.startswith("/api/deployment-plan/"):
             service=self.path.removeprefix("/api/deployment-plan/")
             try:
                 result=deployment_plan.preview(self.manager,service)
-                result['experimental_exchange']=service=='alloy' and alloy_exchange.enabled()
+                result['experimental_exchange']=service=='alloy' and alloy_exchange.enabled() and not alloy_recovery.overview(self.manager)['blocked']
                 self._send(HTTPStatus.OK,result)
             except (OSError,ValueError,TypeError,KeyError,DockerApiError,http.client.HTTPException):
                 self._send(HTTPStatus.BAD_REQUEST,{"error":"Wartungsplan nicht bestätigt. Aktuellen Image-Kandidaten, Container und Plattform prüfen."})

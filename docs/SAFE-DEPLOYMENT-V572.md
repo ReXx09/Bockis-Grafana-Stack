@@ -34,3 +34,15 @@ deployment. It also executes the real local configuration backup and verifies
 its checksum; the fixture contains no production Grafana database or logs.
 The candidate is created by immutable image ID; Unraid template/tag-based
 update reporting may differ from a tag-created container and requires review.
+
+## Recovery journal view
+
+Safe Operations now displays the journal phase, original and candidate IDs,
+observed running state and restart policies, and local backup ID. It does not
+return inspect values or secrets. Unknown/mismatched IDs and malformed journals
+require manual review. All journals continue to block exchange. Configuration
+comparison records only differing top-level field names; no comparison is
+relaxed. The new view is read-only and cannot trigger rollback, delete a journal
+or remove an original container. The previously failed hosted CI test rejected
+a configuration mismatch before stopping the original; new diagnostics aid
+investigation without suppressing the safeguard.

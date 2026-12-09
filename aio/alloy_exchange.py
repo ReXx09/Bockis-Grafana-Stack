@@ -4,6 +4,7 @@ Opt-in only; journal before every transition. No unattended crash recovery.
 """
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -61,7 +62,10 @@ def _normalized_config(obj):
     labels.pop(LABEL,None)
     cfg["Labels"]=labels
     # Compare complete effective Config rather than silently dropping custom settings.
-    if isinstance(cfg.get("Env"),list):cfg["Env"]=sorted(cfg["Env"])
+    if isinstance(cfg.get("Env"),list):
+        keys=[v.partition("=")[0] for v in cfg["Env"]]
+        if len(set(keys))!=len(keys):raise ValueError("Doppelte Umgebungsvariablen nicht unterstützt")
+        cfg["Env"]=sorted(cfg["Env"])
     return cfg
 
 def _normalized_host(obj):
@@ -72,6 +76,21 @@ def _normalized_host(obj):
 
 def _mounts(obj):
     return sorted((x["Type"],x["Source"],x["Destination"],x["RW"],x.get("Propagation","")) for x in obj["Mounts"])
+
+def _differences(original,candidate):
+    # Report only top-level Docker field names, never values, environment
+    # keys, labels, mount sources or credentials. Unknown fields fail closed.
+    result=[]
+    for group,normalize in (("Config",_normalized_config),("HostConfig",_normalized_host)):
+        a,b=normalize(original),normalize(candidate)
+        for key in sorted(set(a)|set(b)):
+            if key not in a or key not in b or a[key]!=b[key]:
+                safe=key if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}",key) else "unknown-field"
+                result.append(group+"."+safe)
+    if _mounts(original)!=_mounts(candidate):
+        result.append("Mounts")
+    return result
+
 
 def _stock(manager,obj):
     source,digest=config_source(manager,obj)
@@ -167,9 +186,10 @@ def exchange(manager,payload,stage):
         new=result.get("Id") if isinstance(result,dict) else None
         candidate=_identity(d,new,new_image,token)
         save("candidate-created",candidate_id=new)
-        if (_normalized_config(candidate)!=_normalized_config(obj)
-                or _normalized_host(candidate)!=_normalized_host(obj)
-                or _mounts(candidate)!=_mounts(obj)):
+        differences=_differences(obj,candidate)
+        if differences:
+            save("candidate-config-mismatch",differences=differences[:64])
+            stage("Konfigurationsabweichung: "+", ".join(differences[:16]))
             raise ValueError("Effektive Konfiguration abweichend")
         current,current_obj=inspect_plan(manager,"alloy")
         if current["fingerprint"]!=plan["fingerprint"] or _stock(manager,current_obj)[1]!=digest:
@@ -184,6 +204,8 @@ def exchange(manager,payload,stage):
         raise
     try:
         save("disable-original-restart")
+        if _identity(d,old,old_image)["Name"]!="/"+NAME or d.inspect(NAME)["Id"]!=old:
+            raise ValueError("Originalname geändert")
         _policy(d,old,{"Name":"no","MaximumRetryCount":0})
         save("stop-original")
         d.action(old,"stop")

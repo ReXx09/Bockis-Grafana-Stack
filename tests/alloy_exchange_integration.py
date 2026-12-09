@@ -53,8 +53,13 @@ with tempfile.TemporaryDirectory() as tmp:
         def fail_candidate(docker,ident,im,token=None,timeout=60):
             if token:raise ValueError("CI intentional candidate readiness failure")
             return real_ready(docker,ident,im,token,timeout)
-        with patch.dict(os.environ,{x.FLAG:"1"}),patch.object(x,"_ready",side_effect=fail_candidate):
-            result=x.exchange(manager,{"kind":"alloy-exchange","service":"alloy","fingerprint":plan["fingerprint"],"confirm":True},print)
+        try:
+            with patch.dict(os.environ,{x.FLAG:"1"}),patch.object(x,"_ready",side_effect=fail_candidate):
+                result=x.exchange(manager,{"kind":"alloy-exchange","service":"alloy","fingerprint":plan["fingerprint"],"confirm":True},print)
+        except Exception:
+            from aio.alloy_recovery import overview
+            print("Redacted recovery report:",json.dumps(overview(manager)))
+            raise
         assert result["exchange_outcome"]=="rolled-back",result
         assert manager.backups.verify(result["backup_id"],print)["files"]>=1
         assert d.inspect(x.NAME)["Id"]==old
