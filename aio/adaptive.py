@@ -118,7 +118,7 @@ class AdaptiveManager:
             loaded=json.loads(path.read_text(encoding='utf-8'))
             if not isinstance(loaded,dict) or type(loaded.get('enabled')) is not bool or not isinstance(loaded.get('modes'),dict) or any(k not in v4.FIELDS or v not in ('auto','on','off') for k,v in loaded['modes'].items()) or any(not isinstance(loaded.get(k),list) or any(not isinstance(x,str) or x not in ALL_FIELDS for x in loaded[k]) for k in ('seen','fresh')) or not isinstance(loaded.get('errors'),dict) or not isinstance(loaded.get('fingerprint'),str) or not isinstance(loaded.get('publish_error'),str):
                 raise ValueError('Ungültige Registry')
-            if loaded.get('layout','expanded') not in ('expanded','compact'):
+            if loaded.get('layout','expanded') not in ('expanded','compact','wallboard'):
                 raise ValueError('Ungültige Layout-Einstellung')
             self.state.update(loaded)
         except FileNotFoundError:
@@ -151,7 +151,7 @@ class AdaptiveManager:
             if type(enabled) is not bool or not isinstance(modes,dict) or any(k not in v4.FIELDS or v not in ('auto','on','off') for k,v in modes.items()):
                 raise ValueError('Ungültige Modulkonfiguration')
             layout=payload.get('layout',self.state['layout'])
-            if layout not in ('expanded','compact'):
+            if layout not in ('expanded','compact','wallboard'):
                 raise ValueError('Ungültiger Ansichtsmodus')
             self.state.update(enabled=enabled,modes=dict(modes),layout=layout)
             atomic_json(self.path,self.state)

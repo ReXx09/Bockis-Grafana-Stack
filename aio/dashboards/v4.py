@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import zlib
-from . import v3, security, presentation, health_strip, alerts
+from . import v3, security, presentation, health_strip, alerts, wallboard
 
 UID = 'bocki-adaptive-v4'
 MANAGED_TAG = 'bocki-v4-managed'
@@ -99,7 +99,7 @@ def panels_for(module, known):
 
 
 def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
-    if layout not in ('expanded', 'compact'):
+    if layout not in ('expanded', 'compact', 'wallboard'):
         raise ValueError('Ungültiger Ansichtsmodus')
     modes, errors = modes or {}, errors or {}
     seen, fresh = set(seen), set(fresh)
@@ -129,7 +129,13 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
         if not panels:
             panels = [text_panel('Modulstatus','Keine unterstützten Felder erkannt.')]
         sections.append((label,panels))
-    panels = presentation.modern_layout(sections)
+    if layout == 'wallboard':
+        sections_by_name = dict(sections)
+        sections_by_name['System · Status'].insert(0,text_panel('Bocki · Homelab Cockpit',
+            '# BOCKI · HOMELAB\nServer • Hardware • Netzwerk • Sicherheit  |  Hostfilter gilt für Influx-Metriken.'))
+        panels = wallboard.layout(sections)
+    else:
+        panels = presentation.modern_layout(sections)
     # Stable IDs across module insertion/removal (also retain identity of stat panels).
     section = ''
     for p in panels:
@@ -137,6 +143,9 @@ def dashboard(modes=None, seen=(), fresh=(), errors=None, *, layout='expanded'):
             section = p['title']
         p['id'] = zlib.crc32((section+'|'+p['type']+'|'+p['title']).encode()) & 0x7fffffff or 1
     assert len({p['id'] for p in panels}) == len(panels)
+    if layout == 'wallboard':
+        for p in panels:
+            wallboard.style(p)
     if layout == 'compact':
         panels = presentation.collapse_details(panels, {LABELS[k] for k in ('temperature','docker','network','kuma')})
     variables = [v3.host_variable()]
