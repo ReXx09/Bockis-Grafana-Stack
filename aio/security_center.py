@@ -12,7 +12,7 @@ from .adaptive import atomic_json
 from .services import SERVICE_DEFINITIONS
 
 ROUTES = frozenset({
-    '/api/setup', '/api/install', '/api/reinstall', '/api/manager/update', '/api/dashboard-catalog/archive', '/api/dashboard-catalog/organize', '/api/dashboard-catalog/restore', '/api/dashboard-home', '/api/alert-rules/create',
+    '/api/setup', '/api/install', '/api/reinstall', '/api/manager/update', '/api/dashboard-catalog/archive', '/api/dashboard-catalog/organize', '/api/dashboard-catalog/restore', '/api/dashboard-home', '/api/alert-rules/create', '/api/host-watch', '/api/host-watch/rule',
     '/api/dashboard/v4', '/api/config/telegraf', '/api/jobs', '/api/energy-settings',
     '/api/inventory', '/api/inventory/host-modes', '/api/inventory/host-dashboard',
     '/api/inventory/agent-template', '/api/install-profile/preview',

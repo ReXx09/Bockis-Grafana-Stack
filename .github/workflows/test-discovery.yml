@@ -80,6 +80,19 @@ jobs:
                               status,raw=request('127.0.0.1',18086,'/api/v2/query?org=ci',method='POST',headers={'Authorization':'Token '+token,'Content-Type':'application/vnd.flux','Accept':'application/csv'},body=query.encode())
                               assert status==200 and b'error,reference' not in raw, (status,raw[:1000])
                               assert ('raspi-ci' if h['host']=='unraid-ci' else 'unraid-ci').encode() not in raw, raw[:1000]
+          # Real heartbeat query: selected host present vs completely missing.
+          from aio.host_watch import model as heartbeat_model
+          import csv,io
+          now=int(time.time())-5
+          status,_=request('127.0.0.1',18086,'/api/v2/write?org=ci&bucket=metrics&precision=s',method='POST',headers=headers,body=('system,host=heartbeat-ci uptime=42i '+str(now)).encode())
+          assert status==204,status
+          for name,expected in [('heartbeat-ci',1),('missing-ci',0)]:
+              q=heartbeat_model(cfg,name,15,1)['data'][0]['model']['query']
+              status,raw=request('127.0.0.1',18086,'/api/v2/query?org=ci',method='POST',headers={'Authorization':'Token '+token,'Content-Type':'application/vnd.flux','Accept':'application/csv'},body=q.encode())
+              assert status==200 and b'error,reference' not in raw,(status,raw[:1000])
+              lines=[line for line in raw.decode().splitlines() if line and not line.startswith('#')]
+              table=list(csv.DictReader(io.StringIO('\n'.join(lines))))
+              assert len(table)==1 and table[0]['host']==name and float(table[0]['_value'])==expected,table
           # Real worst-reported health values: no fake healthy values for absent hosts.
           from aio.dashboards.health_strip import summaries
           from datetime import datetime, timezone
