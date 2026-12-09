@@ -86,6 +86,19 @@ jobs:
                   adaptive.publish(cfg,v4.dashboard(seen=fields,fresh=fields,layout="compact"))
                   saved=c._get(cfg,v4.UID)["dashboard"]
                   assert any(p.get("collapsed") and p.get("panels") for p in saved["panels"]),saved
+                  classic=v4.dashboard(seen=fields,fresh=fields)
+                  wall=v4.dashboard(seen=fields,fresh=fields,layout="wallboard")
+                  adaptive.publish(cfg,wall)
+                  saved=c._get(cfg,v4.UID)["dashboard"]
+                  assert saved["uid"]==v4.UID
+                  assert {p["title"] for p in saved["panels"] if p["type"]=="gauge"}=={"CPU · aktuell","RAM · aktuell"}
+                  original={p["id"]:p.get("targets") for p in classic["panels"]}
+                  assert all(p.get("targets")==original[p["id"]] for p in saved["panels"] if p["id"] in original)
+                  assert any(p["title"]=="Bocki · Homelab Cockpit" for p in saved["panels"])
+                  adaptive.publish(cfg,classic)
+                  assert not any(p["type"]=="gauge" for p in c._get(cfg,v4.UID)["dashboard"]["panels"])
+                  adaptive.publish(cfg,wall)
+                  saved=c._get(cfg,v4.UID)["dashboard"]
               from aio import alert_center
               with patch.object(alert_center,"_api",c._api):
                   status=alert_center.live(dict(cfg,configured=True))
