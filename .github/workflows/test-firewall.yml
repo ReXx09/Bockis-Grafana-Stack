@@ -4,6 +4,7 @@ on:
     paths:
       - 'aio/**'
       - 'docker/**'
+      - 'tests/alloy_exchange_integration.py'
       - '.github/workflows/test-firewall.yml'
   workflow_dispatch:
 permissions:

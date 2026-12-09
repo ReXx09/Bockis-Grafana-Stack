@@ -28,3 +28,9 @@ the experimental flag after testing. No automatic cleanup of original or
 journal. CI tests actual engine with two distinct image IDs based on the same
 Alloy release and injected readiness failure; does not prove cross-version
 compatibility or production backup restoration.
+
+Hosted CI refuses to run on non-hosted runners or with an existing Alloy
+deployment. It also executes the real local configuration backup and verifies
+its checksum; the fixture contains no production Grafana database or logs.
+The candidate is created by immutable image ID; Unraid template/tag-based
+update reporting may differ from a tag-created container and requires review.

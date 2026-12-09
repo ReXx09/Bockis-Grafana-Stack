@@ -1,6 +1,8 @@
 """Exercise the actual exchange function on a disposable hosted CI runner."""
 import os
 import tempfile
+import threading
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -10,8 +12,13 @@ from aio.alloy_firewall import config
 from aio import alloy_exchange as x
 from aio.adaptive import atomic_json
 from aio.jobs import now
+from aio.safe_backup import BackupStore
 
+if os.getenv('GITHUB_ACTIONS')!='true' or os.getenv('RUNNER_ENVIRONMENT')!='github-hosted':
+    raise SystemExit('Hosted CI only; never run on a production host')
 d=DockerClient()
+if any(any(n=='/'+x.NAME or n.startswith(('/bocki-alloy-previous-','/bocki-alloy-next-')) for n in c.get('Names',[])) for c in d.containers()):
+    raise SystemExit('Existing Alloy deployment; refusing rehearsal')
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     (root/"generated").mkdir()
@@ -19,8 +26,9 @@ with tempfile.TemporaryDirectory() as tmp:
     (root/"generated/alloy-config.alloy").chmod(0o644)
     cfg={"configured":True,"host_data_dir":tmp,"syslog_port":15514,"alloy_port":22345}
     manager=SimpleNamespace(config=cfg,data_dir=root,update_reports=root/"reports",docker=d)
-    # The backup implementation is already tested separately. Do not claim a data backup here.
-    manager.backups=SimpleNamespace(create=lambda stage,origin:{"backup_id":"ci"},verify=lambda ident,stage:{"grafana_sqlite":False})
+    atomic_json(root/"config.json",cfg)
+    manager.adaptive=SimpleNamespace(lock=threading.RLock())
+    manager.backups=BackupStore(manager)
     ids=[]
     old=None
     try:
@@ -48,6 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
         with patch.dict(os.environ,{x.FLAG:"1"}),patch.object(x,"_ready",side_effect=fail_candidate):
             result=x.exchange(manager,{"kind":"alloy-exchange","service":"alloy","fingerprint":plan["fingerprint"],"confirm":True},print)
         assert result["exchange_outcome"]=="rolled-back",result
+        assert manager.backups.verify(result["backup_id"],print)["files"]>=1
         assert d.inspect(x.NAME)["Id"]==old
         assert d.inspect(old)["HostConfig"]["RestartPolicy"]["Name"]=="unless-stopped"
         # CI only: clear reviewed test journal, stage fresh plan, test success.
@@ -62,7 +71,13 @@ with tempfile.TemporaryDirectory() as tmp:
         assert d.inspect(old)["HostConfig"]["RestartPolicy"]["Name"]=="no"
         assert d.inspect(result["candidate_id"])["HostConfig"]["RestartPolicy"]["Name"]=="unless-stopped"
     finally:
-        # Dedicated CI network and container names only; never run on production.
-        for c in d.containers():
-            if any(n=="/"+x.NAME or n.startswith(("/bocki-alloy-previous-","/bocki-alloy-next-")) for n in c.get("Names",[])):
-                d.remove(c["Id"])
+        # Clean only IDs that this rehearsal recorded, never a name pattern.
+        for path in (root/"alloy-exchange").glob("*.json"):
+            journal=json.loads(path.read_text())
+            ident=journal.get("candidate_id")
+            if ident and ident not in ids:
+                ids.append(ident)
+        existing={c["Id"] for c in d.containers()}
+        for ident in set(ids+[old]):
+            if ident in existing:
+                d.remove(ident)
